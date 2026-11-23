@@ -4,8 +4,9 @@ import com.lumem.hgest.model.role.RoleEnum;
 import com.lumem.hgest.model.service.Service;
 import jakarta.persistence.*;
 
-import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 
 
@@ -29,7 +30,7 @@ public class StoredUser {
     private String hash;
 
     @ManyToMany(mappedBy = "assignees")
-    private Set<Service> assignedServices;
+    private Set<Service> assignedServices = new LinkedHashSet<>();
 
 
     public StoredUser(long id, String hash, RoleEnum role, String userName, boolean active) {
@@ -108,5 +109,18 @@ public class StoredUser {
     public void setAssignedServices(Set<Service> assignedServices) {
         this.assignedServices = assignedServices;
     }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof StoredUser other)) return false;
+        return getUserName() != null && getUserName().equals(other.getUserName());
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(getUserName());
+    }
+
 }
 

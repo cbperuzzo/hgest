@@ -9,7 +9,7 @@ import jakarta.persistence.*;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
-import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Set;
 
 @Entity
@@ -17,13 +17,13 @@ public class Shift {
 
     @Id
     @GeneratedValue
-    private Long id;
+    private long id;
 
-    @ManyToOne(fetch = FetchType.LAZY,targetEntity = StoredUser.class)
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "UserEmployee_id")
     private StoredUser storedUser;
 
-    @ManyToOne(fetch = FetchType.LAZY,targetEntity = Service.class)
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "service_id")
     private Service service;
 
@@ -50,7 +50,7 @@ public class Shift {
     private Instant registeredClosing;
 
     @OneToMany(mappedBy = "completionShift",fetch = FetchType.LAZY)
-    private Set<Task> completedTasks;
+    private Set<Task> completedTasks = new LinkedHashSet<>();
 
     public Shift(){
 
@@ -64,11 +64,11 @@ public class Shift {
         this.openDate = openDate;
     }
 
-    public Long getId() {
+    public long getId() {
         return id;
     }
 
-    public void setId(Long id) {
+    public void setId(long id) {
         this.id = id;
     }
 
@@ -178,5 +178,24 @@ public class Shift {
     public void setRegisteredClosing(Instant registeredClosing) {
         this.registeredClosing = registeredClosing;
     }
-    
+
+    public Set<Task> getCompletedTasks() {
+        return completedTasks;
+    }
+
+    public void setCompletedTasks(Set<Task> completedTasks) {
+        this.completedTasks = completedTasks;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof Shift other)) return false;
+        return getId() != 0 && getId() == other.getId();
+    }
+
+    @Override
+    public int hashCode() {
+        return Shift.class.hashCode();
+    }
 }

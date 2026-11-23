@@ -10,7 +10,7 @@ public class RegisterKey {
 
     @GeneratedValue
     @Id
-    private Long id;
+    private long id;
     private String value;
     private boolean valid;
 }

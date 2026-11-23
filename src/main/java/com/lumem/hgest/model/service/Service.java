@@ -7,7 +7,7 @@ import jakarta.persistence.*;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
-import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Set;
 
 @Entity(name = "service")
@@ -28,17 +28,18 @@ public class Service {
     private boolean closed;
 
     @OneToMany(fetch = FetchType.LAZY,mappedBy = "service")
-    private Set<Shift> shifts;
+    private Set<Shift> shifts = new LinkedHashSet<>();
 
     @ManyToMany(fetch = FetchType.LAZY)
     @JoinTable(
             name = "service_assignment",
             joinColumns = @JoinColumn(name = "service_id"),
             inverseJoinColumns = @JoinColumn(name = "userEmployee_id"))
-    private Set<StoredUser> assignees;
+    private Set<StoredUser> assignees = new LinkedHashSet<>();
 
-    @OneToMany(mappedBy = "service",fetch = FetchType.LAZY)
-    private Set<Task> tasks;
+    @OneToMany(mappedBy = "service",fetch = FetchType.LAZY,
+            cascade = CascadeType.ALL, orphanRemoval = true)
+    private Set<Task> tasks = new LinkedHashSet<>();
 
     public Service() {
     }
@@ -133,5 +134,25 @@ public class Service {
 
     public void setAssignees(Set<StoredUser> assignees) {
         this.assignees = assignees;
+    }
+
+    public Set<Task> getTasks() {
+        return tasks;
+    }
+
+    public void setTasks(Set<Task> tasks) {
+        this.tasks = tasks;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof Service other)) return false;
+        return getId() != 0 && getId() == other.getId();
+    }
+
+    @Override
+    public int hashCode() {
+        return Service.class.hashCode();
     }
 }
