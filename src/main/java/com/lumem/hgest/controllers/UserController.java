@@ -4,6 +4,7 @@ import com.lumem.hgest.model.role.RoleEnum;
 import com.lumem.hgest.model.user.StoredUser;
 import com.lumem.hgest.model.user.UserDTO;
 import com.lumem.hgest.repository.RefreshTokenRepository;
+import com.lumem.hgest.repository.ServiceRepository;
 import com.lumem.hgest.repository.ShiftRepository;
 import com.lumem.hgest.repository.StoredUserRepository;
 import com.lumem.hgest.security.SecurityUser;
@@ -16,7 +17,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
@@ -30,19 +31,21 @@ public class UserController {
     PasswordEncoder passwordEncoder;
     StoredUserRepository storedUserRepository;
     RefreshTokenRepository refreshTokenRepository;
+    ServiceRepository serviceRepository;
 
-    public UserController(PasswordEncoder passwordEncoder, StoredUserRepository storedUserRepository, RefreshTokenRepository refreshTokenRepository) {
+    public UserController(PasswordEncoder passwordEncoder, StoredUserRepository storedUserRepository, RefreshTokenRepository refreshTokenRepository, ServiceRepository serviceRepository) {
         this.passwordEncoder = passwordEncoder;
         this.storedUserRepository = storedUserRepository;
         this.refreshTokenRepository = refreshTokenRepository;
+        this.serviceRepository = serviceRepository;
     }
 
     @PostMapping("/create")
     @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
-    public ResponseEntity<?> create(@Valid @RequestBody CreateRequest request){
+    public ResponseEntity<?> create(@Valid @RequestBody CreateRequest request, @AuthenticationPrincipal SecurityUser caller){
 
         RoleEnum newRole = RoleEnum.getRoleByName(request.role());
-        RoleEnum creatorRole = ((SecurityUser) SecurityContextHolder.getContext().getAuthentication().getPrincipal()).getRole();
+        RoleEnum creatorRole = caller.getRole();
 
         if (newRole == null){
             return ResponseEntity.status(400).body("no such role found");
@@ -80,9 +83,9 @@ public class UserController {
     }
     @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
     @PatchMapping("/update/{id}")
-    public ResponseEntity<?> update(@PathVariable("id") Long id, @Valid @RequestBody UpdateRequest request){
+    public ResponseEntity<?> update(@PathVariable("id") Long id, @Valid @RequestBody UpdateRequest request, @AuthenticationPrincipal SecurityUser caller){
 
-        RoleEnum actorRole = ((SecurityUser) SecurityContextHolder.getContext().getAuthentication().getPrincipal()).getRole();
+        RoleEnum actorRole = caller.getRole();
 
         if (!storedUserRepository.existsById(id))
             return ResponseEntity.status(400).body("no such user");
@@ -129,8 +132,8 @@ public class UserController {
     }
     @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
     @PatchMapping("disable/{id}")
-    public ResponseEntity<?> disable(@PathVariable("id") Long id){
-        RoleEnum actorRole = ((SecurityUser) SecurityContextHolder.getContext().getAuthentication().getPrincipal()).getRole();
+    public ResponseEntity<?> disable(@PathVariable("id") Long id, @AuthenticationPrincipal SecurityUser caller){
+        RoleEnum actorRole = caller.getRole();
 
         if (!storedUserRepository.existsById(id))
             return ResponseEntity.status(400).body("no such user");
@@ -173,6 +176,22 @@ public class UserController {
         return storedUserRepository.findById(id)
                 .map(user -> ResponseEntity.ok(new UserDTO(user)))
                 .orElse(ResponseEntity.status(404).build());
+    }
+
+
+    @GetMapping("/service/{serviceId}")
+    @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
+    public ResponseEntity<?> getByService(@PathVariable("serviceId") long serviceId){
+
+        if (!serviceRepository.existsById(serviceId))
+            return ResponseEntity.status(400).body("no such service");
+
+        return ResponseEntity.ok(
+                storedUserRepository.findByAssignedServicesId(serviceId)
+                        .stream()
+                        .map(UserDTO::new)
+                        .toList()
+        );
     }
 
     public record UpdateRequest(@Nullable String name,@Nullable String password,@Nullable String role,@Nullable @Email String email) {}

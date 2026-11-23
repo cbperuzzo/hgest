@@ -2,7 +2,9 @@ package com.lumem.hgest.controllers;
 
 import com.lumem.hgest.model.service.Service;
 import com.lumem.hgest.model.service.ServiceDTO;
+import com.lumem.hgest.model.user.StoredUser;
 import com.lumem.hgest.repository.ServiceRepository;
+import com.lumem.hgest.repository.StoredUserRepository;
 import jakarta.annotation.Nullable;
 import jakarta.transaction.Transactional;
 import jakarta.validation.Valid;
@@ -17,6 +19,9 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("api/service")
@@ -24,9 +29,11 @@ import java.time.LocalTime;
 public class ServiceController {
 
     private final ServiceRepository serviceRepository;
+    private final StoredUserRepository storedUserRepository;
 
-    public ServiceController(ServiceRepository serviceRepository) {
+    public ServiceController(ServiceRepository serviceRepository, StoredUserRepository storedUserRepository) {
         this.serviceRepository = serviceRepository;
+        this.storedUserRepository = storedUserRepository;
     }
 
     @PostMapping("/open")
@@ -170,7 +177,61 @@ public class ServiceController {
     }
 
 
+    @PostMapping("/assign/{id}")
+    @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
+    public ResponseEntity<?> assign(@PathVariable("id") Long id, @Valid @RequestBody AssignUsersRequest request){
+
+        if (!serviceRepository.existsById(id))
+            return ResponseEntity.status(400).body("no such service");
+
+        Service service = serviceRepository.getReferenceById(id);
+
+        if (service.isClosed())
+            return ResponseEntity.status(400).body("already closed");
+
+        if (request.userIds() == null || request.userIds().isEmpty())
+            return ResponseEntity.status(400).body("no users provided");
+
+        // findAllById rejects a null element outright, so catch it here as a 400
+        if (request.userIds().contains(null))
+            return ResponseEntity.status(400).body("user ids cannot be null");
+
+        List<Long> wanted = request.userIds().stream().distinct().toList();
+
+        // one batch fetch instead of an existsById per id, and the rows are needed
+        // anyway to check that nobody in the batch is disabled
+        List<StoredUser> found = storedUserRepository.findAllById(wanted);
+
+        if (found.size() != wanted.size()){
+            Set<Long> foundIds = found.stream().map(StoredUser::getId).collect(Collectors.toSet());
+
+            return ResponseEntity.status(400).body("no such user: " + wanted.stream()
+                    .filter(wantedId -> !foundIds.contains(wantedId))
+                    .map(String::valueOf)
+                    .collect(Collectors.joining(", ")));
+        }
+
+        String inactive = found.stream()
+                .filter(user -> !user.isActive())
+                .map(StoredUser::getUserName)
+                .collect(Collectors.joining(", "));
+
+        if (!inactive.isEmpty())
+            return ResponseEntity.status(400).body("inactive user: " + inactive);
+
+        // Service owns the join table, so the write has to go through this side;
+        // the Set drops anyone already assigned
+        service.getAssignees().addAll(found);
+
+        serviceRepository.save(service);
+
+        return ResponseEntity.ok().build();
+    }
+
+
     public record OpenServiceRequest(@NotNull String title, String description,@NotNull Long os) {}
+
+    public record AssignUsersRequest(@NotNull List<Long> userIds) {}
 
     public record UpdateServiceRequest(@Nullable String title,@Nullable String description,@Nullable Long os) {}
 

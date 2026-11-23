@@ -13,7 +13,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
@@ -31,9 +31,9 @@ public class SelfUserController {
     }
 
     @PostMapping("/update")
-    public ResponseEntity<?> updateSelf(@Valid @RequestBody UpdateSelfRequest request){
+    public ResponseEntity<?> updateSelf(@Valid @RequestBody UpdateSelfRequest request, @AuthenticationPrincipal SecurityUser caller){
 
-        long id = ((SecurityUser) SecurityContextHolder.getContext().getAuthentication().getPrincipal()).getId();
+        long id = caller.getId();
 
         StoredUser user = storedUserRepository.getReferenceById(id);
 
@@ -74,10 +74,9 @@ public class SelfUserController {
     }
 
     @GetMapping("")
-    public ResponseEntity<?> getSelf(){
-        SecurityUser securityUser = (SecurityUser) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+    public ResponseEntity<?> getSelf(@AuthenticationPrincipal SecurityUser caller){
 
-        StoredUser storedUser = storedUserRepository.getReferenceById(securityUser.getId());
+        StoredUser storedUser = storedUserRepository.getReferenceById(caller.getId());
 
         return ResponseEntity.ok(new UserDTO(storedUser));
 
