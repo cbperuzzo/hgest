@@ -25,6 +25,10 @@ public interface ServiceRepository extends JpaRepository<Service,Long> {
 
     Page<Service> findByClosedFalseAndOs(long os, Pageable pageable);
 
+    Page<Service> findByClosedFalseAndAssigneesId(long userId, Pageable pageable);
+
+    Page<Service> findByClosedTrueAndAssigneesId(long userId, Pageable pageable);
+
     @Query("""
         SELECT s FROM service s
         WHERE (:closed IS NULL OR s.closed = :closed)
