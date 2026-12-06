@@ -4,14 +4,12 @@ import com.lumem.hgest.model.completion.CompletionStatus;
 import com.lumem.hgest.model.completion.ServiceCompletionRequest;
 import com.lumem.hgest.model.shift.Shift;
 import com.lumem.hgest.model.shift.ShiftDescription;
-import com.lumem.hgest.model.task.Task;
 import com.lumem.hgest.model.user.StoredUser;
 import com.lumem.hgest.security.SecurityUser;
 import com.lumem.hgest.repository.ServiceRepository;
 import com.lumem.hgest.repository.ShiftRepository;
 import com.lumem.hgest.repository.StoredUserRepository;
 import com.lumem.hgest.repository.ServiceCompletionRequestRepository;
-import com.lumem.hgest.repository.TaskRepository;
 import jakarta.annotation.Nullable;
 import jakarta.transaction.Transactional;
 import jakarta.validation.Valid;
@@ -28,7 +26,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
-import java.util.Optional;
+import java.util.List;
 
 @RestController
 @RequestMapping("api/shift/self")
@@ -38,15 +36,13 @@ public class SelfShiftController {
     private final ServiceRepository serviceRepository;
     private final StoredUserRepository storedUserRepository;
     private final ShiftRepository shiftRepository;
-    private final TaskRepository taskRepository;
     private final ServiceCompletionRequestRepository completionRequestRepository;
 
-    public SelfShiftController(ServiceRepository serviceRepository, StoredUserRepository storedUserRepository, ShiftRepository shiftRepository, TaskRepository taskRepository, ServiceCompletionRequestRepository completionRequestRepository) {
+    public SelfShiftController(ServiceRepository serviceRepository, StoredUserRepository storedUserRepository, ShiftRepository shiftRepository, ServiceCompletionRequestRepository completionRequestRepository) {
 
         this.shiftRepository = shiftRepository;
         this.serviceRepository = serviceRepository;
         this.storedUserRepository = storedUserRepository;
-        this.taskRepository = taskRepository;
         this.completionRequestRepository = completionRequestRepository;
     }
 
@@ -100,6 +96,19 @@ public class SelfShiftController {
 
         if (shift.isClosed())
             return ResponseEntity.status(400).body("already closed");
+
+        
+        if (Boolean.TRUE.equals(request.requestServiceDone())){
+            long serviceId = shift.getService().getId();
+
+            if (shift.getService().isClosed())
+                return ResponseEntity.status(400).body("service already closed");
+
+            
+            if (completionRequestRepository.existsByShiftServiceIdAndStatusIn(
+                    serviceId, List.of(CompletionStatus.UNDER_ANALYSIS, CompletionStatus.ACCEPTED)))
+                return ResponseEntity.status(400).body("service completion already requested");
+        }
 
         shift.setClosed(true);
 
@@ -171,65 +180,6 @@ public class SelfShiftController {
         long id = caller.getId();
 
         return ResponseEntity.ok(shiftRepository.sumTotalMinutesByUserInRange(id, start, end));
-    }
-
-
-    @PostMapping("/task/{taskId}/done")
-    public ResponseEntity<?> markTaskDone(@PathVariable("taskId") long taskId, @AuthenticationPrincipal SecurityUser caller){
-
-        long userId = caller.getId();
-
-        if (!taskRepository.existsById(taskId))
-            return ResponseEntity.status(400).body("no such task");
-
-        Task task = taskRepository.getReferenceById(taskId);
-
-        if (!storedUserRepository.existsByIdAndAssignedServicesId(userId, task.getService().getId()))
-            return ResponseEntity.status(403).body("this user is not assigned to the service of this task");
-
-        if (task.getService().isClosed())
-            return ResponseEntity.status(400).body("already closed");
-
-        Optional<Shift> openShift = shiftRepository.findFirstByStoredUserIdAndClosedFalseOrderByIdDesc(userId);
-
-        if (openShift.isEmpty())
-            return ResponseEntity.status(400).body("no open shift");
-
-
-        if (openShift.get().getService().getId() != task.getService().getId())
-            return ResponseEntity.status(400).body("the open shift of this user is not on the service of this task");
-
-        task.setDone(true);
-        task.setCompletionShift(openShift.get());
-
-        taskRepository.save(task);
-
-        return ResponseEntity.ok().build();
-    }
-
-
-    @PostMapping("/task/{taskId}/undone")
-    public ResponseEntity<?> markTaskUndone(@PathVariable("taskId") long taskId, @AuthenticationPrincipal SecurityUser caller){
-
-        long userId = caller.getId();
-
-        if (!taskRepository.existsById(taskId))
-            return ResponseEntity.status(400).body("no such task");
-
-        Task task = taskRepository.getReferenceById(taskId);
-
-        if (!storedUserRepository.existsByIdAndAssignedServicesId(userId, task.getService().getId()))
-            return ResponseEntity.status(403).body("this user is not assigned to the service of this task");
-
-        if (task.getService().isClosed())
-            return ResponseEntity.status(400).body("already closed");
-
-        task.setDone(false);
-        task.setCompletionShift(null);
-
-        taskRepository.save(task);
-
-        return ResponseEntity.ok().build();
     }
 
 
