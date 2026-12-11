@@ -74,7 +74,6 @@ public class TaskController {
         );
     }
 
-    // workers use api/task/self/service/{serviceId}, which is limited to their assigned services
     @GetMapping("/service/{serviceId}")
     @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
     public ResponseEntity<?> getByService(

@@ -26,8 +26,6 @@ public class SelfServiceController {
         this.serviceRepository = serviceRepository;
     }
 
-    // q (optional): all digits searches by OS number, anything else by title.
-    // Every branch is scoped to the caller's assignments
     @GetMapping("/available")
     public Page<ServiceDTO> getAvailable(
             @AuthenticationPrincipal SecurityUser caller,

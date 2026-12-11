@@ -19,7 +19,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
-// task operations for the calling user, limited to the services they are assigned to
 @RestController
 @RequestMapping("api/task/self")
 @Transactional
@@ -44,8 +43,6 @@ public class SelfTaskController {
             @AuthenticationPrincipal SecurityUser caller
     ){
 
-        // checked before the existence check, so an unknown id is a 403 too and the
-        // caller can't probe which service ids exist
         if (!storedUserRepository.existsByIdAndAssignedServicesId(caller.getId(), serviceId))
             return ResponseEntity.status(403).body("this user is not assigned to this service");
 
@@ -101,7 +98,6 @@ public class SelfTaskController {
         if (request.taskIds() == null || request.taskIds().isEmpty())
             return ResponseEntity.status(400).body("no tasks provided");
 
-        // findAllById rejects a null element outright, so catch it here as a 400
         if (request.taskIds().contains(null))
             return ResponseEntity.status(400).body("task ids cannot be null");
 

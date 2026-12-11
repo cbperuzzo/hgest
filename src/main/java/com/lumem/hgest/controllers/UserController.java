@@ -5,7 +5,6 @@ import com.lumem.hgest.model.user.StoredUser;
 import com.lumem.hgest.model.user.UserDTO;
 import com.lumem.hgest.repository.RefreshTokenRepository;
 import com.lumem.hgest.repository.ServiceRepository;
-import com.lumem.hgest.repository.ShiftRepository;
 import com.lumem.hgest.repository.StoredUserRepository;
 import com.lumem.hgest.security.SecurityUser;
 import jakarta.annotation.Nullable;

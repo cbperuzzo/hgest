@@ -1,7 +1,9 @@
 package com.lumem.hgest.controllers;
 
+import com.lumem.hgest.model.shift.Shift;
 import com.lumem.hgest.model.shift.ShiftDTO;
 import com.lumem.hgest.repository.ShiftRepository;
+import com.lumem.hgest.storage.PhotoStorage;
 import jakarta.transaction.Transactional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -9,6 +11,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 
 @RestController
@@ -16,11 +20,37 @@ import java.time.LocalDate;
 @Transactional
 public class ShiftController {
 
-    private final ShiftRepository shiftRepository;
+    private static final Duration PHOTO_LINK_TTL = Duration.ofMinutes(15);
 
-    public ShiftController(ShiftRepository shiftRepository) {
+    private final ShiftRepository shiftRepository;
+    private final PhotoStorage photoStorage;
+
+    public ShiftController(ShiftRepository shiftRepository, PhotoStorage photoStorage) {
         this.shiftRepository = shiftRepository;
+        this.photoStorage = photoStorage;
     }
+
+    @GetMapping("/{id}/photo")
+    @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
+    public ResponseEntity<?> getPhoto(@PathVariable Long id) {
+
+        Shift shift = shiftRepository.findById(id).orElse(null);
+
+        if (shift == null)
+            return ResponseEntity.status(400).body("no such shift found");
+
+        if (shift.getImageSource() == null)
+            return ResponseEntity.notFound().build();
+
+        if (!photoStorage.isConfigured())
+            return ResponseEntity.status(503).body("photo storage is not configured");
+
+        return ResponseEntity.ok(new PhotoLink(
+                photoStorage.presignedGetUrl(shift.getImageSource(), PHOTO_LINK_TTL).toString(),
+                Instant.now().plus(PHOTO_LINK_TTL)));
+    }
+
+    public record PhotoLink(String url, Instant expiresAt) { }
 
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")

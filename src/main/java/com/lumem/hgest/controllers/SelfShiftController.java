@@ -10,40 +10,62 @@ import com.lumem.hgest.repository.ServiceRepository;
 import com.lumem.hgest.repository.ShiftRepository;
 import com.lumem.hgest.repository.StoredUserRepository;
 import com.lumem.hgest.repository.ServiceCompletionRequestRepository;
+import com.lumem.hgest.storage.PhotoStorage;
 import jakarta.annotation.Nullable;
 import jakarta.transaction.Transactional;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("api/shift/self")
 @Transactional
 public class SelfShiftController {
 
+    private static final Logger log = LoggerFactory.getLogger(SelfShiftController.class);
+
+    private static final long MAX_PHOTO_BYTES = 10L * 1024 * 1024;
+    private static final Map<String, String> PHOTO_TYPES = Map.of(
+            "image/jpeg", "jpg",
+            "image/png", "png",
+            "image/webp", "webp",
+            "image/heic", "heic",
+            "image/heif", "heif"
+    );
+
     private final ServiceRepository serviceRepository;
     private final StoredUserRepository storedUserRepository;
     private final ShiftRepository shiftRepository;
     private final ServiceCompletionRequestRepository completionRequestRepository;
+    private final PhotoStorage photoStorage;
 
-    public SelfShiftController(ServiceRepository serviceRepository, StoredUserRepository storedUserRepository, ShiftRepository shiftRepository, ServiceCompletionRequestRepository completionRequestRepository) {
+    public SelfShiftController(ServiceRepository serviceRepository, StoredUserRepository storedUserRepository, ShiftRepository shiftRepository, ServiceCompletionRequestRepository completionRequestRepository, PhotoStorage photoStorage) {
 
         this.shiftRepository = shiftRepository;
         this.serviceRepository = serviceRepository;
         this.storedUserRepository = storedUserRepository;
         this.completionRequestRepository = completionRequestRepository;
+        this.photoStorage = photoStorage;
     }
 
     @PostMapping("/open")
@@ -139,6 +161,7 @@ public class SelfShiftController {
             ServiceCompletionRequest completionRequest = new ServiceCompletionRequest();
             completionRequest.setShift(shift);
             completionRequest.setStatus(CompletionStatus.UNDER_ANALYSIS);
+            completionRequest.setRequestedAt(Instant.now());
 
             completionRequestRepository.save(completionRequest);
         }
@@ -180,6 +203,56 @@ public class SelfShiftController {
         long id = caller.getId();
 
         return ResponseEntity.ok(shiftRepository.sumTotalMinutesByUserInRange(id, start, end));
+    }
+
+
+    
+    @PostMapping(value = "/{id}/photo", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> uploadPhoto(@PathVariable("id") long id, @RequestParam("file") MultipartFile file, @AuthenticationPrincipal SecurityUser caller){
+
+        long userId = caller.getId();
+
+        if (!photoStorage.isConfigured())
+            return ResponseEntity.status(503).body("photo storage is not configured");
+
+        if (!shiftRepository.existsById(id))
+            return ResponseEntity.status(400).body("no such shift found");
+
+        Shift shift = shiftRepository.getReferenceById(id);
+
+        if (shift.getStoredUser().getId() != userId)
+            return ResponseEntity.status(400).body("invalid user");
+
+        if (shift.isClosed())
+            return ResponseEntity.status(400).body("already closed");
+
+        if (shift.getImageSource() != null)
+            return ResponseEntity.status(400).body("this shift already has a photo");
+
+        if (file.isEmpty())
+            return ResponseEntity.status(400).body("empty photo");
+
+        if (file.getSize() > MAX_PHOTO_BYTES)
+            return ResponseEntity.status(400).body("photo larger than " + (MAX_PHOTO_BYTES / (1024 * 1024)) + " MB");
+
+        String type = file.getContentType() == null ? "" : file.getContentType().split(";")[0].trim().toLowerCase();
+
+        if (!PHOTO_TYPES.containsKey(type))
+            return ResponseEntity.status(400).body("unsupported image type (jpeg, png, webp or heic)");
+
+        String key = "shifts/" + id + "/" + UUID.randomUUID() + "." + PHOTO_TYPES.get(type);
+
+        try (InputStream content = file.getInputStream()) {
+            photoStorage.put(key, type, content, file.getSize());
+        } catch (IOException | RuntimeException e) {
+            log.error("storing the photo of shift {} failed", id, e);
+            return ResponseEntity.status(502).body("could not store the photo, try again");
+        }
+
+        shift.setImageSource(key);
+        shiftRepository.save(shift);
+
+        return ResponseEntity.ok().build();
     }
 
 
