@@ -4,6 +4,8 @@ import com.lumem.hgest.model.user.StoredUser;
 import com.lumem.hgest.model.user.UserDTO;
 import com.lumem.hgest.security.SecurityUser;
 import com.lumem.hgest.repository.StoredUserRepository;
+import com.lumem.hgest.web.error.ApiException;
+import com.lumem.hgest.web.error.ErrorCode;
 import jakarta.annotation.Nullable;
 import jakarta.transaction.Transactional;
 import jakarta.validation.Valid;
@@ -33,23 +35,22 @@ public class SelfUserController {
 
         StoredUser user = storedUserRepository.getReferenceById(id);
 
-        if (request.currentPassword() == null || !passwordEncoder.matches(request.currentPassword(),user.getHash())){
-            return ResponseEntity.status(400).build();
-        }
+        if (request.currentPassword() == null || !passwordEncoder.matches(request.currentPassword(),user.getHash()))
+            throw new ApiException(ErrorCode.WRONG_PASSWORD);
 
         if (request.name() != null && !request.name().equals(user.getUserName()) && request.name().contains("@"))
-            return ResponseEntity.status(400).body("a user name can't contain @");
+            throw new ApiException(ErrorCode.USER_NAME_HAS_AT);
 
         String email = StoredUser.normalizeEmail(request.email());
 
         if (email != null && !email.equals(user.getEmail()) && storedUserRepository.existsByEmail(email))
-            return ResponseEntity.status(400).body("a user with this email is already in the database");
+            throw new ApiException(ErrorCode.EMAIL_TAKEN);
 
         boolean dirty = false;
         if (request.name() != null && !request.name().isEmpty()) {
 
             if (!request.name().equals(user.getUserName()) && storedUserRepository.existsByUserName(request.name()))
-                return ResponseEntity.status(400).body("a user with this exact name is already in the database");
+                throw new ApiException(ErrorCode.USER_NAME_TAKEN);
 
             user.setUserName(request.name());
             dirty = true;
@@ -70,15 +71,10 @@ public class SelfUserController {
     }
 
     @GetMapping("")
-    public ResponseEntity<?> getSelf(@AuthenticationPrincipal SecurityUser caller){
+    public UserDTO getSelf(@AuthenticationPrincipal SecurityUser caller){
 
-        StoredUser storedUser = storedUserRepository.getReferenceById(caller.getId());
-
-        return ResponseEntity.ok(new UserDTO(storedUser));
-
+        return new UserDTO(storedUserRepository.getReferenceById(caller.getId()));
     }
-
-
 
     public record UpdateSelfRequest(@Nullable String name, @Nullable String newPassword, String currentPassword, @Nullable @Email String email) {}
 

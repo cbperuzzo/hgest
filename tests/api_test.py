@@ -58,6 +58,28 @@ class Api:
         except urllib.error.URLError as error:
             raise AssertionError("could not reach %s (%s)" % (self.base, error.reason))
 
+    def upload(self, path, field, filename, content_type, data, token=None):
+        """POST one file as multipart/form-data. Same return shape as call()."""
+        boundary = "----hgest-test-" + str(int(time.time() * 1000))
+        body = b"".join([
+            ("--%s\r\n" % boundary).encode(),
+            ('Content-Disposition: form-data; name="%s"; filename="%s"\r\n' % (field, filename)).encode(),
+            ("Content-Type: %s\r\n\r\n" % content_type).encode(),
+            data,
+            ("\r\n--%s--\r\n" % boundary).encode(),
+        ])
+        request = urllib.request.Request(self.base + path, data=body, method="POST")
+        request.add_header("Content-Type", "multipart/form-data; boundary=" + boundary)
+        if token:
+            request.add_header("Authorization", "Bearer " + token)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.status, _parse(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, _parse(error.read())
+        except urllib.error.URLError as error:
+            raise AssertionError("could not reach %s (%s)" % (self.base, error.reason))
+
 
 def _parse(raw):
     text = raw.decode("utf-8", errors="replace").strip()
@@ -105,6 +127,18 @@ def denied(status, body=None):
     expect(status, (401, 403), body)
 
 
+def expect_error(status, body, wanted_status, code):
+    """Assert an error answer: the status and the {"code", "message"} body."""
+    expect(status, wanted_status, body)
+    if not isinstance(body, dict) or body.get("code") != code or not isinstance(body.get("message"), str):
+        raise AssertionError("expected {code: %s, message}, got %r" % (code, body))
+    return "%s %s" % (status, code)
+
+
+def has_id(body, wanted):
+    return any(row.get("id") == wanted for row in items(body))
+
+
 # --------------------------------------------------------------------------
 # the steps
 # --------------------------------------------------------------------------
@@ -138,8 +172,7 @@ def login(api, name, password):
 def _(api, ctx):
     status, body = api.call("POST", "/api/auth/login/remember",
                             {"alias": ctx["admin_user"], "password": "definitely-not-the-password"})
-    expect(status, 401, body)
-    return "401 as expected"
+    return expect_error(status, body, 401, "BAD_CREDENTIALS")
 
 
 @step("log in as admin")
@@ -161,8 +194,7 @@ def _(api, ctx):
 @step("reject a request with no token")
 def _(api, ctx):
     status, body = api.call("GET", "/api/user/self")
-    denied(status, body)
-    return "refused with %s" % status
+    return expect_error(status, body, 401, "UNAUTHORIZED")
 
 
 @step("read my own user")
@@ -183,7 +215,10 @@ def _(api, ctx):
                             {"name": ctx["worker_user"], "password": ctx["worker_password"], "role": "WORKER"},
                             token=ctx["admin_access"])
     expect(status, 200, body)
-    return "created %s" % ctx["worker_user"]
+    if not isinstance(body, dict) or body.get("userName") != ctx["worker_user"] or not body.get("id"):
+        raise AssertionError("expected the created user, got %r" % (body,))
+    ctx["worker_id"] = body["id"]
+    return "created %s, id %s" % (ctx["worker_user"], body["id"])
 
 
 @step("reject a duplicate name on create")
@@ -192,8 +227,7 @@ def _(api, ctx):
     status, body = api.call("POST", "/api/user/create",
                             {"name": ctx["worker_user"], "password": ctx["worker_password"], "role": "WORKER"},
                             token=ctx["admin_access"])
-    expect(status, 400, body)
-    return "400: %s" % body
+    return expect_error(status, body, 409, "USER_NAME_TAKEN")
 
 
 @step("reject an unknown role on create")
@@ -202,8 +236,7 @@ def _(api, ctx):
     status, body = api.call("POST", "/api/user/create",
                             {"name": ctx["worker_user"] + "_bogus", "password": "whatever", "role": "WIZARD"},
                             token=ctx["admin_access"])
-    expect(status, 400, body)
-    return "400: %s" % body
+    return expect_error(status, body, 400, "ROLE_NOT_FOUND")
 
 
 @step("find the worker by name")
@@ -232,8 +265,7 @@ def _(api, ctx):
 def _(api, ctx):
     need(ctx, "admin_access")
     status, body = api.call("GET", "/api/user/99999999", token=ctx["admin_access"])
-    expect(status, 404, body)
-    return "404 as expected"
+    return expect_error(status, body, 404, "USER_NOT_FOUND")
 
 
 @step("update a user without sending a role (bug 5)")
@@ -243,6 +275,8 @@ def _(api, ctx):
     status, body = api.call("PATCH", "/api/user/update/%s" % ctx["worker_id"],
                             {"name": renamed}, token=ctx["admin_access"])
     expect(status, 200, body)
+    if body.get("userName") != renamed:
+        raise AssertionError("expected the updated user, got %r" % (body,))
     ctx["worker_user"] = renamed
     return "renamed to %s without a 500" % renamed
 
@@ -252,8 +286,7 @@ def _(api, ctx):
     need(ctx, "admin_access", "worker_id")
     status, body = api.call("PATCH", "/api/user/update/%s" % ctx["worker_id"],
                             {"name": ctx["admin_user"]}, token=ctx["admin_access"])
-    expect(status, 400, body)
-    return "400: %s" % body
+    return expect_error(status, body, 409, "USER_NAME_TAKEN")
 
 
 @step("log in as the worker")
@@ -269,8 +302,7 @@ def _(api, ctx):
     status, body = api.call("POST", "/api/user/create",
                             {"name": ctx["worker_user"] + "@example.com", "password": ctx["worker_password"], "role": "WORKER"},
                             token=ctx["admin_access"])
-    expect(status, 400, body)
-    return "400: %s" % body
+    return expect_error(status, body, 400, "USER_NAME_HAS_AT")
 
 
 @step("set a user's email")
@@ -311,8 +343,7 @@ def _(api, ctx):
                             {"name": ctx["worker_user"] + "_2", "password": ctx["worker_password"],
                              "role": "WORKER", "email": ctx["worker_email"].upper()},
                             token=ctx["admin_access"])
-    expect(status, 400, body)
-    return "400: %s" % body
+    return expect_error(status, body, 409, "EMAIL_TAKEN")
 
 
 @step("reject an invalid email on create")
@@ -322,8 +353,7 @@ def _(api, ctx):
                             {"name": ctx["worker_user"] + "_3", "password": ctx["worker_password"],
                              "role": "WORKER", "email": "not-an-email"},
                             token=ctx["admin_access"])
-    expect(status, 400, body)
-    return "400 as expected"
+    return expect_error(status, body, 400, "VALIDATION_FAILED")
 
 
 @step("change my own email")
@@ -379,7 +409,10 @@ def _(api, ctx):
                              "os": ctx["service_os"]},
                             token=ctx["admin_access"])
     expect(status, 200, body)
-    return "opened %s" % ctx["service_title"]
+    if not isinstance(body, dict) or body.get("title") != ctx["service_title"] or not body.get("id"):
+        raise AssertionError("expected the created service, got %r" % (body,))
+    ctx["service_id"] = body["id"]
+    return "opened %s, id %s" % (ctx["service_title"], body["id"])
 
 
 @step("find the service by title")
@@ -425,6 +458,51 @@ def _(api, ctx):
     return "%s row(s)" % len(items(body))
 
 
+@step("combined search: title and closed together")
+def _(api, ctx):
+    need(ctx, "admin_access", "service_id")
+    status, body = api.call("GET", "/api/service?closed=false&q=" + ctx["service_title"].upper(),
+                            token=ctx["admin_access"])
+    expect(status, 200, body)
+    if not has_id(body, ctx["service_id"]):
+        raise AssertionError("open service missing for q + closed=false: %r" % (body,))
+    status, body = api.call("GET", "/api/service?closed=true&q=" + ctx["service_title"], token=ctx["admin_access"])
+    expect(status, 200, body)
+    if has_id(body, ctx["service_id"]):
+        raise AssertionError("open service listed under closed=true")
+    return "q and closed apply together"
+
+
+@step("combined search: a numeric q also matches the os")
+def _(api, ctx):
+    need(ctx, "admin_access", "service_id")
+    status, body = api.call("GET", "/api/service?q=%s" % ctx["service_os"], token=ctx["admin_access"])
+    expect(status, 200, body)
+    if not has_id(body, ctx["service_id"]):
+        raise AssertionError("service not found by its os through q")
+    return "found by os"
+
+
+@step("combined search: windows longer than a month, and all=true")
+def _(api, ctx):
+    need(ctx, "admin_access", "service_id")
+    status, body = api.call("GET", "/api/service?startDate=2000-01-01&endDate=%s&q=%s"
+                            % (ctx["today"], ctx["service_title"]), token=ctx["admin_access"])
+    expect(status, 200, body)
+    if not has_id(body, ctx["service_id"]):
+        raise AssertionError("service missing from a 2000..today window")
+    status, body = api.call("GET", "/api/service?all=true&q=" + ctx["service_title"], token=ctx["admin_access"])
+    expect(status, 200, body)
+    if not has_id(body, ctx["service_id"]):
+        raise AssertionError("service missing with all=true")
+    status, body = api.call("GET", "/api/service?startDate=2000-01-01&endDate=2000-12-31&q=" + ctx["service_title"],
+                            token=ctx["admin_access"])
+    expect(status, 200, body)
+    if has_id(body, ctx["service_id"]):
+        raise AssertionError("service listed in a window before it was opened")
+    return "long windows and all=true work"
+
+
 @step("update a service")
 def _(api, ctx):
     need(ctx, "admin_access", "service_id")
@@ -437,6 +515,92 @@ def _(api, ctx):
     if body.get("description") != "edited by the test suite":
         raise AssertionError("description did not change: %r" % body.get("description"))
     return "description updated"
+
+
+@step("create tasks and get them back")
+def _(api, ctx):
+    need(ctx, "admin_access", "service_id")
+    status, body = api.call("POST", "/api/task/create",
+                            {"serviceId": ctx["service_id"],
+                             "tasks": [{"description": "first task"}, {"description": "second task"}]},
+                            token=ctx["admin_access"])
+    expect(status, 200, body)
+    if not isinstance(body, list) or [t.get("description") for t in body] != ["first task", "second task"]:
+        raise AssertionError("expected the two created tasks, got %r" % (body,))
+    ctx["task_id"], ctx["spare_task_id"] = body[0]["id"], body[1]["id"]
+    return "ids %s, %s" % (ctx["task_id"], ctx["spare_task_id"])
+
+
+@step("reject a blank task description")
+def _(api, ctx):
+    need(ctx, "admin_access", "service_id")
+    status, body = api.call("POST", "/api/task/create",
+                            {"serviceId": ctx["service_id"], "tasks": [{"description": "ok"}, {"description": "  "}]},
+                            token=ctx["admin_access"])
+    return expect_error(status, body, 400, "TASK_DESCRIPTION_EMPTY")
+
+
+@step("edit a task")
+def _(api, ctx):
+    need(ctx, "admin_access", "task_id")
+    status, body = api.call("POST", "/api/task/update/%s" % ctx["task_id"],
+                            {"description": "first task, edited"}, token=ctx["admin_access"])
+    expect(status, 200, body)
+    if body.get("description") != "first task, edited":
+        raise AssertionError("expected the edited task, got %r" % (body,))
+    return "edited"
+
+
+@step("delete a task")
+def _(api, ctx):
+    need(ctx, "admin_access", "spare_task_id", "service_id")
+    status, body = api.call("DELETE", "/api/task/%s" % ctx["spare_task_id"], token=ctx["admin_access"])
+    expect(status, 204, body)
+    status, body = api.call("GET", "/api/task/service/%s" % ctx["service_id"], token=ctx["admin_access"])
+    expect(status, 200, body)
+    if has_id(body, ctx["spare_task_id"]):
+        raise AssertionError("the deleted task is still listed")
+    status, body = api.call("DELETE", "/api/task/%s" % ctx["spare_task_id"], token=ctx["admin_access"])
+    return "gone; again: " + expect_error(status, body, 404, "TASK_NOT_FOUND")
+
+
+@step("an unassigned worker cannot see the service")
+def _(api, ctx):
+    need(ctx, "worker_access", "service_id")
+    status, body = api.call("GET", "/api/service/self/%s" % ctx["service_id"], token=ctx["worker_access"])
+    return expect_error(status, body, 404, "SERVICE_NOT_FOUND")
+
+
+@step("an unassigned worker cannot open a shift")
+def _(api, ctx):
+    need(ctx, "worker_access", "service_id")
+    status, body = api.call("POST", "/api/shift/self/open",
+                            {"serviceId": ctx["service_id"], "date": ctx["today"], "time": "08:00:00"},
+                            token=ctx["worker_access"])
+    return expect_error(status, body, 403, "NOT_ASSIGNED")
+
+
+@step("assign the worker to the service")
+def _(api, ctx):
+    need(ctx, "admin_access", "service_id", "worker_id")
+    status, body = api.call("POST", "/api/service/assign/%s" % ctx["service_id"],
+                            {"userIds": [ctx["worker_id"]]}, token=ctx["admin_access"])
+    expect(status, 200, body)
+    status, body = api.call("GET", "/api/user/service/%s" % ctx["service_id"], token=ctx["admin_access"])
+    expect(status, 200, body)
+    if not has_id(body, ctx["worker_id"]):
+        raise AssertionError("worker not among the assignees")
+    return "assigned"
+
+
+@step("an assigned worker reads the service")
+def _(api, ctx):
+    need(ctx, "worker_access", "service_id")
+    status, body = api.call("GET", "/api/service/self/%s" % ctx["service_id"], token=ctx["worker_access"])
+    expect(status, 200, body)
+    if body.get("id") != ctx["service_id"]:
+        raise AssertionError("expected the service, got %r" % (body,))
+    return "got %s" % body.get("title")
 
 
 @step("no open shift before opening one")
@@ -455,7 +619,10 @@ def _(api, ctx):
                              "description": ctx["shift_description"], "segment": "morning"},
                             token=ctx["worker_access"])
     expect(status, 200, body)
-    return "opened for %s 08:00" % ctx["today"]
+    if not isinstance(body, dict) or not body.get("id") or body.get("serviceTitle") != ctx["service_title"]:
+        raise AssertionError("expected the opened shift, got %r" % (body,))
+    ctx["shift_id"] = body["id"]
+    return "opened for %s 08:00, id %s" % (ctx["today"], body["id"])
 
 
 @step("the open shift keeps its description (bug 6)")
@@ -488,8 +655,39 @@ def _(api, ctx):
                             {"serviceId": ctx["service_id"], "date": ctx["today"], "time": "09:00:00",
                              "description": "should not be created", "segment": "morning"},
                             token=ctx["worker_access"])
-    expect(status, 400, body)
-    return "400: %s" % body
+    return expect_error(status, body, 409, "SHIFT_ALREADY_OPEN")
+
+
+@step("the service lists who is working on it now")
+def _(api, ctx):
+    need(ctx, "admin_access", "service_id", "shift_id")
+    status, body = api.call("GET", "/api/shift/service/%s/open" % ctx["service_id"], token=ctx["admin_access"])
+    expect(status, 200, body)
+    rows = [row for row in items(body) if row.get("id") == ctx["shift_id"]]
+    if not rows or rows[0].get("userName") != ctx["worker_user"]:
+        raise AssertionError("expected the worker's open shift, got %r" % (body,))
+    return "%s working" % rows[0].get("userName")
+
+
+@step("unassigning someone with an open shift is refused")
+def _(api, ctx):
+    need(ctx, "admin_access", "service_id", "worker_id", "shift_id")
+    status, body = api.call("POST", "/api/service/unassign/%s" % ctx["service_id"],
+                            {"userIds": [ctx["worker_id"]]}, token=ctx["admin_access"])
+    return expect_error(status, body, 409, "USER_HAS_OPEN_SHIFT")
+
+
+@step("mark a task done during the shift")
+def _(api, ctx):
+    need(ctx, "worker_access", "task_id", "shift_id", "service_id")
+    status, body = api.call("POST", "/api/task/self/%s/done" % ctx["task_id"], token=ctx["worker_access"])
+    expect(status, 200, body)
+    status, body = api.call("GET", "/api/task/self/service/%s" % ctx["service_id"], token=ctx["worker_access"])
+    expect(status, 200, body)
+    task = next((t for t in items(body) if t.get("id") == ctx["task_id"]), None)
+    if not task or not task.get("done") or task.get("completionShiftId") != ctx["shift_id"]:
+        raise AssertionError("expected the task done by the shift, got %r" % (task,))
+    return "done by shift %s" % ctx["shift_id"]
 
 
 @step("list my own shifts")
@@ -509,7 +707,9 @@ def _(api, ctx):
     expect(status, 200, body)
     if body.get("userId") != ctx["worker_id"]:
         raise AssertionError("shift belongs to %r, expected %r" % (body.get("userId"), ctx["worker_id"]))
-    return "belongs to the worker"
+    if body.get("userName") != ctx["worker_user"] or body.get("serviceTitle") != ctx["service_title"]:
+        raise AssertionError("expected userName and serviceTitle in the shift, got %r" % (body,))
+    return "belongs to %s" % body.get("userName")
 
 
 @step("close the shift")
@@ -538,8 +738,7 @@ def _(api, ctx):
     need(ctx, "worker_access", "shift_id")
     status, body = api.call("POST", "/api/shift/self/close/%s" % ctx["shift_id"],
                             {"date": ctx["today"], "time": "18:00:00"}, token=ctx["worker_access"])
-    expect(status, 400, body)
-    return "400: %s" % body
+    return expect_error(status, body, 409, "SHIFT_CLOSED")
 
 
 @step("no open shift after closing")
@@ -548,6 +747,116 @@ def _(api, ctx):
     status, body = api.call("GET", "/api/shift/self/open", token=ctx["worker_access"])
     expect(status, 404, body)
     return "404 as expected"
+
+
+@step("a task can be marked undone after the shift")
+def _(api, ctx):
+    need(ctx, "worker_access", "task_id")
+    status, body = api.call("POST", "/api/task/self/%s/undone" % ctx["task_id"], token=ctx["worker_access"])
+    expect(status, 200, body)
+    return "undone"
+
+
+@step("marking a task done needs an open shift")
+def _(api, ctx):
+    need(ctx, "worker_access", "task_id")
+    status, body = api.call("POST", "/api/task/self/%s/done" % ctx["task_id"], token=ctx["worker_access"])
+    return expect_error(status, body, 409, "NO_OPEN_SHIFT")
+
+
+@step("the owner can send a photo after closing")
+def _(api, ctx):
+    need(ctx, "worker_access", "shift_id")
+    png = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00"
+           b"\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18\xd8N\x00"
+           b"\x00\x00\x00IEND\xaeB`\x82")
+    status, body = api.upload("/api/shift/self/%s/photo" % ctx["shift_id"], "file", "shift.png", "image/png", png,
+                              token=ctx["worker_access"])
+    if status == 503:
+        raise Skip("photo storage is not configured on this server")
+    expect(status, (200, 201, 204), body)
+    ctx["photo_sent"] = True
+    status, body = api.upload("/api/shift/self/%s/photo" % ctx["shift_id"], "file", "shift.png", "image/png", png,
+                              token=ctx["worker_access"])
+    return "sent; a second one: " + expect_error(status, body, 409, "PHOTO_ALREADY_EXISTS")
+
+
+@step("a supervisor can delete the photo")
+def _(api, ctx):
+    need(ctx, "admin_access", "shift_id")
+    if ctx.get("photo_sent"):
+        status, body = api.call("DELETE", "/api/shift/%s/photo" % ctx["shift_id"], token=ctx["admin_access"])
+        expect(status, 204, body)
+    status, body = api.call("DELETE", "/api/shift/%s/photo" % ctx["shift_id"], token=ctx["admin_access"])
+    detail = expect_error(status, body, 404, "PHOTO_NOT_FOUND")
+    return ("deleted; again: " if ctx.get("photo_sent") else "no photo: ") + detail
+
+
+@step("a supervisor can correct a closed shift")
+def _(api, ctx):
+    need(ctx, "admin_access", "shift_id")
+    status, body = api.call("POST", "/api/shift/update/%s" % ctx["shift_id"],
+                            {"closeDate": ctx["today"], "closeTime": "18:00:00", "description": "corrected"},
+                            token=ctx["admin_access"])
+    expect(status, 200, body)
+    if body.get("totalMinutes") != 600 or body.get("description") != "corrected":
+        raise AssertionError("expected 600 minutes and the new description, got %r" % (body,))
+    return "now 600 minutes"
+
+
+@step("an admin can total the minutes for a service")
+def _(api, ctx):
+    need(ctx, "admin_access", "service_id")
+    status, body = api.call("GET", "/api/shift/service/%s/total" % ctx["service_id"], token=ctx["admin_access"])
+    expect(status, 200, body)
+    if body != 600:
+        raise AssertionError("expected 600, got %r" % (body,))
+    status, body = api.call("GET", "/api/shift/service/%s/total?start=2000-01-01&end=2000-12-31"
+                            % ctx["service_id"], token=ctx["admin_access"])
+    expect(status, 200, body)
+    if body != 0:
+        raise AssertionError("expected 0 for a range with no shifts, got %r" % (body,))
+    return "600 minutes in all, 0 in 2000"
+
+
+@step("a supervisor can close a forgotten shift")
+def _(api, ctx):
+    need(ctx, "admin_access", "worker_access", "service_id", "task_id")
+    status, body = api.call("POST", "/api/shift/self/open",
+                            {"serviceId": ctx["service_id"], "date": ctx["today"], "time": "19:00:00"},
+                            token=ctx["worker_access"])
+    expect(status, 200, body)
+    ctx["forgotten_shift_id"] = body["id"]
+    status, body = api.call("POST", "/api/task/self/%s/done" % ctx["task_id"], token=ctx["worker_access"])
+    expect(status, 200, body)
+
+    status, body = api.call("POST", "/api/shift/update/%s" % ctx["forgotten_shift_id"],
+                            {"closeDate": ctx["today"]}, token=ctx["admin_access"])
+    expect_error(status, body, 400, "REQUIRED_FIELDS")
+
+    status, body = api.call("POST", "/api/shift/update/%s" % ctx["forgotten_shift_id"],
+                            {"closeDate": ctx["today"], "closeTime": "20:00:00"}, token=ctx["admin_access"])
+    expect(status, 200, body)
+    if not body.get("closed") or body.get("totalMinutes") != 60 or not body.get("registeredClosing"):
+        raise AssertionError("expected a closed 60 minute shift, got %r" % (body,))
+    status, body = api.call("GET", "/api/shift/self/open", token=ctx["worker_access"])
+    expect(status, 404, body)
+    return "closed by the supervisor, 60 minutes"
+
+
+@step("deleting a shift undoes the tasks it completed")
+def _(api, ctx):
+    need(ctx, "admin_access", "forgotten_shift_id", "task_id")
+    status, body = api.call("DELETE", "/api/shift/%s" % ctx["forgotten_shift_id"], token=ctx["admin_access"])
+    expect(status, 204, body)
+    status, body = api.call("GET", "/api/shift/%s" % ctx["forgotten_shift_id"], token=ctx["admin_access"])
+    expect_error(status, body, 404, "SHIFT_NOT_FOUND")
+    status, body = api.call("GET", "/api/task/service/%s" % ctx["service_id"], token=ctx["admin_access"])
+    expect(status, 200, body)
+    task = next((t for t in items(body) if t.get("id") == ctx["task_id"]), None)
+    if not task or task.get("done") or task.get("completionShiftId") is not None:
+        raise AssertionError("expected the task back to not done, got %r" % (task,))
+    return "shift gone, task not done"
 
 
 @step("an admin can list shifts by user")
@@ -586,8 +895,7 @@ def _(api, ctx):
     status, body = api.call("POST", "/api/user/self/update",
                             {"newPassword": "irrelevant", "currentPassword": "wrong"},
                             token=ctx["worker_access"])
-    expect(status, 400, body)
-    return "400 as expected"
+    return expect_error(status, body, 400, "WRONG_PASSWORD")
 
 
 @step("self update rejects a missing current password (bug 7)")
@@ -595,8 +903,7 @@ def _(api, ctx):
     need(ctx, "worker_access")
     status, body = api.call("POST", "/api/user/self/update",
                             {"newPassword": "irrelevant"}, token=ctx["worker_access"])
-    expect(status, 400, body)
-    return "400 instead of a 500"
+    return expect_error(status, body, 400, "WRONG_PASSWORD")
 
 
 @step("self update rejects a name that is taken (bug 9)")
@@ -605,8 +912,7 @@ def _(api, ctx):
     status, body = api.call("POST", "/api/user/self/update",
                             {"name": ctx["admin_user"], "currentPassword": ctx["worker_password"]},
                             token=ctx["worker_access"])
-    expect(status, 400, body)
-    return "400: %s" % body
+    return expect_error(status, body, 409, "USER_NAME_TAKEN")
 
 
 @step("self update changes my password")
@@ -708,8 +1014,28 @@ def _(api, ctx):
     need(ctx, "worker_id")
     status, body = api.call("POST", "/api/auth/login/remember",
                             {"alias": ctx["worker_user"], "password": ctx["worker_password"]})
-    expect(status, 401, body)
-    return "401 as expected"
+    return expect_error(status, body, 401, "BAD_CREDENTIALS")
+
+
+@step("re-enable the worker")
+def _(api, ctx):
+    need(ctx, "admin_access", "worker_id")
+    status, body = api.call("PATCH", "/api/user/enable/%s" % ctx["worker_id"], token=ctx["admin_access"])
+    expect(status, 200, body)
+    if body.get("active") is not True:
+        raise AssertionError("expected an active user, got %r" % (body,))
+    ctx["worker_access"], ctx["worker_refresh"] = login(api, ctx["worker_user"], ctx["worker_password"])
+    return "active again and can log in"
+
+
+@step("unassign the worker")
+def _(api, ctx):
+    need(ctx, "admin_access", "worker_access", "service_id", "worker_id")
+    status, body = api.call("POST", "/api/service/unassign/%s" % ctx["service_id"],
+                            {"userIds": [ctx["worker_id"]]}, token=ctx["admin_access"])
+    expect(status, 200, body)
+    status, body = api.call("GET", "/api/service/self/%s" % ctx["service_id"], token=ctx["worker_access"])
+    return "unassigned; the worker now gets " + expect_error(status, body, 404, "SERVICE_NOT_FOUND")
 
 
 @step("close the service")
@@ -724,8 +1050,38 @@ def _(api, ctx):
 def _(api, ctx):
     need(ctx, "admin_access", "service_id")
     status, body = api.call("POST", "/api/service/close/%s" % ctx["service_id"], token=ctx["admin_access"])
-    expect(status, 400, body)
-    return "400: %s" % body
+    return expect_error(status, body, 409, "SERVICE_CLOSED")
+
+
+@step("tasks of a closed service can still be edited")
+def _(api, ctx):
+    need(ctx, "admin_access", "task_id")
+    status, body = api.call("POST", "/api/task/update/%s" % ctx["task_id"],
+                            {"description": "edited after closing"}, token=ctx["admin_access"])
+    expect(status, 200, body)
+    return "edited"
+
+
+@step("reopen the service")
+def _(api, ctx):
+    need(ctx, "admin_access", "service_id")
+    status, body = api.call("POST", "/api/service/reopen/%s" % ctx["service_id"], token=ctx["admin_access"])
+    expect(status, 200, body)
+    if body.get("closed") is not False:
+        raise AssertionError("expected an open service, got %r" % (body,))
+    status, body = api.call("POST", "/api/service/reopen/%s" % ctx["service_id"], token=ctx["admin_access"])
+    return "open again; twice: " + expect_error(status, body, 409, "SERVICE_NOT_CLOSED")
+
+
+@step("delete the service")
+def _(api, ctx):
+    need(ctx, "admin_access", "service_id")
+    status, body = api.call("DELETE", "/api/service/%s" % ctx["service_id"], token=ctx["admin_access"])
+    expect(status, 204, body)
+    status, body = api.call("GET", "/api/service/%s" % ctx["service_id"], token=ctx["admin_access"])
+    expect_error(status, body, 404, "SERVICE_NOT_FOUND")
+    status, body = api.call("GET", "/api/shift/%s" % ctx["shift_id"], token=ctx["admin_access"])
+    return "service and its shifts gone: " + expect_error(status, body, 404, "SHIFT_NOT_FOUND")
 
 
 # --------------------------------------------------------------------------

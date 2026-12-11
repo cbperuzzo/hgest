@@ -3,15 +3,13 @@ package com.lumem.hgest.repository;
 import com.lumem.hgest.model.service.Service;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Modifying;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 import java.time.LocalDate;
-import java.time.LocalTime;
 
-public interface ServiceRepository extends JpaRepository<Service,Long> {
+public interface ServiceRepository extends JpaRepository<Service,Long>, JpaSpecificationExecutor<Service> {
 
     Page<Service> findByTitleContainingIgnoreCase(String title, Pageable pageable);
 
@@ -33,17 +31,25 @@ public interface ServiceRepository extends JpaRepository<Service,Long> {
 
     Page<Service> findByClosedFalseAndAssigneesIdAndOs(long userId, long os, Pageable pageable);
 
-    @Query("""
-        SELECT s FROM service s
-        WHERE (:closed IS NULL OR s.closed = :closed)
-          AND (:startDate IS NULL OR s.openDate >= :startDate)
-          AND (:endDate IS NULL OR s.openDate <= :endDate)
-    """)
-    Page<Service> findWithFilters(
-            @Param("closed") Boolean closed,
-            @Param("startDate") LocalDate startDate,
-            @Param("endDate") LocalDate endDate,
-            Pageable pageable
-    );
+    static Specification<Service> filters(String q, Boolean closed, LocalDate startDate, LocalDate endDate) {
+        return (root, query, cb) -> {
+            var predicates = new java.util.ArrayList<jakarta.persistence.criteria.Predicate>();
 
+            if (q != null && !q.isBlank()) {
+                String text = q.trim();
+                var title = cb.like(cb.lower(root.get("title")), "%" + text.toLowerCase().replace("%", "\\%").replace("_", "\\_") + "%", '\\');
+                predicates.add(text.matches("\\d{1,18}")
+                        ? cb.or(title, cb.equal(root.get("os"), Long.parseLong(text)))
+                        : title);
+            }
+            if (closed != null)
+                predicates.add(cb.equal(root.get("closed"), closed));
+            if (startDate != null)
+                predicates.add(cb.greaterThanOrEqualTo(root.get("openDate"), startDate));
+            if (endDate != null)
+                predicates.add(cb.lessThanOrEqualTo(root.get("openDate"), endDate));
+
+            return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
+        };
+    }
 }

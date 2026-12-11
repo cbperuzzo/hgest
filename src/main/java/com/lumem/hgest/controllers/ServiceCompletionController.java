@@ -7,13 +7,14 @@ import com.lumem.hgest.model.service.Service;
 import com.lumem.hgest.repository.ServiceCompletionRequestRepository;
 import com.lumem.hgest.repository.StoredUserRepository;
 import com.lumem.hgest.security.SecurityUser;
+import com.lumem.hgest.web.error.ApiException;
+import com.lumem.hgest.web.error.ErrorCode;
 import jakarta.annotation.Nullable;
 import jakarta.transaction.Transactional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
-import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -58,28 +59,18 @@ public class ServiceCompletionController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<?> getById(@PathVariable("id") long id){
+    public ServiceCompletionRequestDTO getById(@PathVariable("id") long id){
 
         return completionRequestRepository.findById(id)
-                .<ResponseEntity<?>>map(request -> ResponseEntity.ok(new ServiceCompletionRequestDTO(request)))
-                .orElse(ResponseEntity.status(400).body("no such request"));
+                .map(ServiceCompletionRequestDTO::new)
+                .orElseThrow(() -> new ApiException(ErrorCode.REQUEST_NOT_FOUND));
     }
 
     @PostMapping("/{id}/accept")
-    public ResponseEntity<?> accept(@PathVariable("id") long id, @RequestBody(required = false) ReviewRequest body, @AuthenticationPrincipal SecurityUser caller){
+    public ServiceCompletionRequestDTO accept(@PathVariable("id") long id, @RequestBody(required = false) ReviewRequest body, @AuthenticationPrincipal SecurityUser caller){
 
-        ServiceCompletionRequest request = completionRequestRepository.findById(id).orElse(null);
-
-        if (request == null)
-            return ResponseEntity.status(400).body("no such request");
-
-        if (request.getStatus() != CompletionStatus.UNDER_ANALYSIS)
-            return ResponseEntity.status(400).body("already reviewed");
-
+        ServiceCompletionRequest request = pending(id);
         String note = noteOf(body);
-
-        if (note != null && note.length() > NOTE_MAX)
-            return ResponseEntity.status(400).body("note longer than " + NOTE_MAX + " characters");
 
         Service service = request.getShift().getService();
 
@@ -91,35 +82,39 @@ public class ServiceCompletionController {
 
         review(request, CompletionStatus.ACCEPTED, note, caller);
 
-        return ResponseEntity.ok(new ServiceCompletionRequestDTO(request));
+        return new ServiceCompletionRequestDTO(request);
     }
 
-    
     @PostMapping("/{id}/deny")
-    public ResponseEntity<?> deny(@PathVariable("id") long id, @RequestBody(required = false) ReviewRequest body, @AuthenticationPrincipal SecurityUser caller){
+    public ServiceCompletionRequestDTO deny(@PathVariable("id") long id, @RequestBody(required = false) ReviewRequest body, @AuthenticationPrincipal SecurityUser caller){
 
-        ServiceCompletionRequest request = completionRequestRepository.findById(id).orElse(null);
-
-        if (request == null)
-            return ResponseEntity.status(400).body("no such request");
-
-        if (request.getStatus() != CompletionStatus.UNDER_ANALYSIS)
-            return ResponseEntity.status(400).body("already reviewed");
-
+        ServiceCompletionRequest request = pending(id);
         String note = noteOf(body);
-
-        if (note != null && note.length() > NOTE_MAX)
-            return ResponseEntity.status(400).body("note longer than " + NOTE_MAX + " characters");
 
         review(request, CompletionStatus.DENIED, note, caller);
 
-        return ResponseEntity.ok(new ServiceCompletionRequestDTO(request));
+        return new ServiceCompletionRequestDTO(request);
     }
 
     private static final int NOTE_MAX = 255;
 
+    private ServiceCompletionRequest pending(long id){
+        ServiceCompletionRequest request = completionRequestRepository.findById(id)
+                .orElseThrow(() -> new ApiException(ErrorCode.REQUEST_NOT_FOUND));
+
+        if (request.getStatus() != CompletionStatus.UNDER_ANALYSIS)
+            throw new ApiException(ErrorCode.ALREADY_REVIEWED);
+
+        return request;
+    }
+
     private static String noteOf(@Nullable ReviewRequest body){
-        return body == null || body.note() == null || body.note().isBlank() ? null : body.note().trim();
+        String note = body == null || body.note() == null || body.note().isBlank() ? null : body.note().trim();
+
+        if (note != null && note.length() > NOTE_MAX)
+            throw new ApiException(ErrorCode.NOTE_TOO_LONG);
+
+        return note;
     }
 
     private void review(ServiceCompletionRequest request, CompletionStatus status, @Nullable String note, SecurityUser caller){
@@ -131,7 +126,6 @@ public class ServiceCompletionController {
 
         completionRequestRepository.save(request);
     }
-
 
     public record ReviewRequest(@Nullable String note) { }
 }

@@ -5,7 +5,8 @@ import com.lumem.hgest.security.token.JwtUtil;
 import com.lumem.hgest.security.token.RefreshTokenService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
-import org.springframework.http.HttpStatus;
+import com.lumem.hgest.web.error.ApiException;
+import com.lumem.hgest.web.error.ErrorCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -30,7 +31,6 @@ public class AuthController {
         this.refreshTokenService = refreshTokenService;
     }
 
-
     @Deprecated
     @PostMapping("/login")
     public ResponseEntity<?> login(@Valid @RequestBody LoginRequest request) {
@@ -45,9 +45,8 @@ public class AuthController {
             return ResponseEntity.ok(new AccessToken(token));
 
         } catch (AuthenticationException e) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+            throw new ApiException(ErrorCode.BAD_CREDENTIALS);
         }
-
 
     }
 
@@ -66,7 +65,7 @@ public class AuthController {
             return ResponseEntity.ok(new TokenPair(refreshToken,accessToken));
 
         } catch (AuthenticationException e) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+            throw new ApiException(ErrorCode.BAD_CREDENTIALS);
         }
     }
 
@@ -79,7 +78,7 @@ public class AuthController {
             return ResponseEntity.ok(new TokenPair(newRefreshToken,newAccessToken));
         }
         catch (Exception ignored){
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+            throw new ApiException(ErrorCode.INVALID_REFRESH_TOKEN);
         }
     }
 
@@ -118,4 +117,3 @@ public class AuthController {
     public record RefreshRequest(@NotNull String refreshToken){ }
 
 }
-

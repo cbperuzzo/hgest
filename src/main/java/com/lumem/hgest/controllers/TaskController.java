@@ -5,6 +5,8 @@ import com.lumem.hgest.model.task.Task;
 import com.lumem.hgest.model.task.TaskDTO;
 import com.lumem.hgest.repository.ServiceRepository;
 import com.lumem.hgest.repository.TaskRepository;
+import com.lumem.hgest.web.error.ApiException;
+import com.lumem.hgest.web.error.ErrorCode;
 import jakarta.annotation.Nullable;
 import jakarta.transaction.Transactional;
 import jakarta.validation.Valid;
@@ -20,6 +22,7 @@ import java.util.stream.Collectors;
 @RestController
 @RequestMapping("api/task")
 @Transactional
+@PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
 public class TaskController {
 
     private final TaskRepository taskRepository;
@@ -31,19 +34,16 @@ public class TaskController {
     }
 
     @PostMapping("/create")
-    @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
-    public ResponseEntity<?> create(@Valid @RequestBody CreateTasksRequest request){
+    public List<TaskDTO> create(@Valid @RequestBody CreateTasksRequest request){
 
-        if (!serviceRepository.existsById(request.serviceId()))
-            return ResponseEntity.status(400).body("no such service");
-
-        Service service = serviceRepository.getReferenceById(request.serviceId());
+        Service service = serviceRepository.findById(request.serviceId())
+                .orElseThrow(() -> new ApiException(ErrorCode.SERVICE_NOT_FOUND));
 
         if (service.isClosed())
-            return ResponseEntity.status(400).body("already closed");
+            throw new ApiException(ErrorCode.SERVICE_CLOSED);
 
         if (request.tasks() == null || request.tasks().isEmpty())
-            return ResponseEntity.status(400).body("no tasks provided");
+            throw new ApiException(ErrorCode.NO_TASKS);
 
         List<Integer> blank = new ArrayList<>();
 
@@ -55,7 +55,7 @@ public class TaskController {
         }
 
         if (!blank.isEmpty())
-            return ResponseEntity.status(400).body("task descriptions cannot be empty: " +
+            throw new ApiException(ErrorCode.TASK_DESCRIPTION_EMPTY, "task descriptions cannot be empty: " +
                     blank.stream().map(String::valueOf).collect(Collectors.joining(", ")));
 
         List<Task> toCreate = new ArrayList<>();
@@ -69,48 +69,51 @@ public class TaskController {
             toCreate.add(task);
         }
 
-        return ResponseEntity.ok(
-                taskRepository.saveAll(toCreate).stream().map(TaskDTO::new).toList()
-        );
+        return taskRepository.saveAll(toCreate).stream().map(TaskDTO::new).toList();
     }
 
     @GetMapping("/service/{serviceId}")
-    @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
-    public ResponseEntity<?> getByService(
+    public List<TaskDTO> getByService(
             @PathVariable("serviceId") long serviceId,
             @RequestParam(required = false) Boolean done
     ){
 
         if (!serviceRepository.existsById(serviceId))
-            return ResponseEntity.status(400).body("no such service");
+            throw new ApiException(ErrorCode.SERVICE_NOT_FOUND);
 
         List<Task> tasks = done == null
                 ? taskRepository.findByServiceId(serviceId)
                 : taskRepository.findByServiceIdAndDone(serviceId, done);
 
-        return ResponseEntity.ok(tasks.stream().map(TaskDTO::new).toList());
+        return tasks.stream().map(TaskDTO::new).toList();
     }
 
     @PostMapping("/update/{id}")
-    @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
-    public ResponseEntity<?> update(@PathVariable("id") long id, @Valid @RequestBody UpdateTaskRequest request){
+    public TaskDTO update(@PathVariable("id") long id, @Valid @RequestBody UpdateTaskRequest request){
 
-        if (!taskRepository.existsById(id))
-            return ResponseEntity.status(400).body("no such task");
-
-        Task task = taskRepository.getReferenceById(id);
-
-        if (task.getService().isClosed())
-            return ResponseEntity.status(400).body("already closed");
+        Task task = find(id);
 
         if (request.description() != null && !request.description().isBlank())
             task.setDescription(request.description().trim());
 
-        taskRepository.save(task);
-
-        return ResponseEntity.ok().build();
+        return new TaskDTO(taskRepository.save(task));
     }
 
+    @DeleteMapping("/{id}")
+    public ResponseEntity<?> delete(@PathVariable("id") long id){
+
+        Task task = find(id);
+
+        task.getService().getTasks().remove(task);
+        taskRepository.delete(task);
+
+        return ResponseEntity.noContent().build();
+    }
+
+    private Task find(long id){
+        return taskRepository.findById(id)
+                .orElseThrow(() -> new ApiException(ErrorCode.TASK_NOT_FOUND));
+    }
 
     public record CreateTasksRequest(@NotNull Long serviceId, @NotNull List<NewTask> tasks) {}
 

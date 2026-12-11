@@ -7,6 +7,8 @@ import com.lumem.hgest.repository.RefreshTokenRepository;
 import com.lumem.hgest.repository.ServiceRepository;
 import com.lumem.hgest.repository.StoredUserRepository;
 import com.lumem.hgest.security.SecurityUser;
+import com.lumem.hgest.web.error.ApiException;
+import com.lumem.hgest.web.error.ErrorCode;
 import jakarta.annotation.Nullable;
 import jakarta.transaction.Transactional;
 import jakarta.validation.Valid;
@@ -21,10 +23,12 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
+import java.util.List;
 
 @RestController
 @RequestMapping("api/user")
 @Transactional
+@PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
 public class UserController {
 
     PasswordEncoder passwordEncoder;
@@ -40,33 +44,30 @@ public class UserController {
     }
 
     @PostMapping("/create")
-    @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
-    public ResponseEntity<?> create(@Valid @RequestBody CreateRequest request, @AuthenticationPrincipal SecurityUser caller){
+    public UserDTO create(@Valid @RequestBody CreateRequest request, @AuthenticationPrincipal SecurityUser caller){
 
         RoleEnum newRole = RoleEnum.getRoleByName(request.role());
         RoleEnum creatorRole = caller.getRole();
 
-        if (newRole == null){
-            return ResponseEntity.status(400).body("no such role found");
-        }
-        if (!creatorRole.hasControlOver(newRole)){
-            return ResponseEntity.status(403).body("the current user doesn't have the necessary authority to create new users with the selected role");
-        }
-        if (request.name().isEmpty() || request.password().isEmpty()){
-            return ResponseEntity.status(400).body("required fields are missing or are empty");
-        }
-        if (storedUserRepository.existsByUserName(request.name())){
-            return ResponseEntity.status(400).body("a user with this exact name is already in the database");
-        }
-        if (request.name().contains("@")){
-            return ResponseEntity.status(400).body("a user name can't contain @");
-        }
+        if (newRole == null)
+            throw new ApiException(ErrorCode.ROLE_NOT_FOUND);
+
+        if (!creatorRole.hasControlOver(newRole))
+            throw new ApiException(ErrorCode.ROLE_NOT_ALLOWED);
+
+        if (request.name().isEmpty() || request.password().isEmpty())
+            throw new ApiException(ErrorCode.REQUIRED_FIELDS);
+
+        if (storedUserRepository.existsByUserName(request.name()))
+            throw new ApiException(ErrorCode.USER_NAME_TAKEN);
+
+        if (request.name().contains("@"))
+            throw new ApiException(ErrorCode.USER_NAME_HAS_AT);
 
         String email = StoredUser.normalizeEmail(request.email());
 
-        if (email != null && storedUserRepository.existsByEmail(email)){
-            return ResponseEntity.status(400).body("a user with this email is already in the database");
-        }
+        if (email != null && storedUserRepository.existsByEmail(email))
+            throw new ApiException(ErrorCode.EMAIL_TAKEN);
 
         StoredUser newUser = new StoredUser();
         newUser.setUserName(request.name());
@@ -75,37 +76,27 @@ public class UserController {
         newUser.setRole(newRole);
         newUser.setActive(true);
 
-        storedUserRepository.save(newUser);
-
-        return ResponseEntity.ok().build();
-
+        return new UserDTO(storedUserRepository.save(newUser));
     }
-    @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
+
     @PatchMapping("/update/{id}")
-    public ResponseEntity<?> update(@PathVariable("id") Long id, @Valid @RequestBody UpdateRequest request, @AuthenticationPrincipal SecurityUser caller){
+    public UserDTO update(@PathVariable("id") Long id, @Valid @RequestBody UpdateRequest request, @AuthenticationPrincipal SecurityUser caller){
 
         RoleEnum actorRole = caller.getRole();
-
-        if (!storedUserRepository.existsById(id))
-            return ResponseEntity.status(400).body("no such user");
-
-        StoredUser target = storedUserRepository.getReferenceById(id);
-
-        if (!actorRole.hasControlOver(target.getRole()))
-            return ResponseEntity.status(400).body("the current user doesn't have authority over the target user");
+        StoredUser target = controlled(id, actorRole);
 
         RoleEnum newRole = RoleEnum.getRoleByName(request.role());
 
         if (newRole != null && !actorRole.hasControlOver(newRole))
-            return ResponseEntity.status(400).body("the current user doesn't have the authority to assign this role to other users");
+            throw new ApiException(ErrorCode.ROLE_NOT_ALLOWED);
 
         if (request.name() != null && !request.name().equals(target.getUserName()) && request.name().contains("@"))
-            return ResponseEntity.status(400).body("a user name can't contain @");
+            throw new ApiException(ErrorCode.USER_NAME_HAS_AT);
 
         String email = StoredUser.normalizeEmail(request.email());
 
         if (email != null && !email.equals(target.getEmail()) && storedUserRepository.existsByEmail(email))
-            return ResponseEntity.status(400).body("a user with this email is already in the database");
+            throw new ApiException(ErrorCode.EMAIL_TAKEN);
 
         if (newRole != null)
             target.setRole(newRole);
@@ -113,7 +104,7 @@ public class UserController {
         if (request.name() != null  && !request.name().isEmpty()) {
 
             if (!request.name().equals(target.getUserName()) && storedUserRepository.existsByUserName(request.name()))
-                return ResponseEntity.status(400).body("a user with this exact name is already in the database");
+                throw new ApiException(ErrorCode.USER_NAME_TAKEN);
 
             target.setUserName(request.name());
         }
@@ -124,23 +115,14 @@ public class UserController {
         if (request.password() != null  && !request.password().isEmpty())
             target.setHash(passwordEncoder.encode(request.password()));
 
-        storedUserRepository.save(target);
-
-        return ResponseEntity.ok().build();
+        return new UserDTO(storedUserRepository.save(target));
 
     }
-    @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
+
     @PatchMapping("disable/{id}")
     public ResponseEntity<?> disable(@PathVariable("id") Long id, @AuthenticationPrincipal SecurityUser caller){
-        RoleEnum actorRole = caller.getRole();
 
-        if (!storedUserRepository.existsById(id))
-            return ResponseEntity.status(400).body("no such user");
-
-        StoredUser target = storedUserRepository.getReferenceById(id);
-
-        if (!actorRole.hasControlOver(target.getRole()))
-            return ResponseEntity.status(400).body("the current user doesn't have authority over the target user");
+        StoredUser target = controlled(id, caller.getRole());
 
         target.setActive(false);
 
@@ -149,8 +131,17 @@ public class UserController {
         return ResponseEntity.ok().build();
     }
 
+    @PatchMapping("enable/{id}")
+    public UserDTO enable(@PathVariable("id") Long id, @AuthenticationPrincipal SecurityUser caller){
+
+        StoredUser target = controlled(id, caller.getRole());
+
+        target.setActive(true);
+
+        return new UserDTO(storedUserRepository.save(target));
+    }
+
     @GetMapping
-    @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
     public Page<UserDTO> search(
             @RequestParam(required = false) String name,
             Pageable pageable){
@@ -167,30 +158,35 @@ public class UserController {
         return page.map(UserDTO::new);
     }
 
-
-    @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
-    public ResponseEntity<UserDTO> getById(@PathVariable Long id){
+    @GetMapping("/{id:\\d+}")
+    public UserDTO getById(@PathVariable Long id){
 
         return storedUserRepository.findById(id)
-                .map(user -> ResponseEntity.ok(new UserDTO(user)))
-                .orElse(ResponseEntity.status(404).build());
+                .map(UserDTO::new)
+                .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND));
     }
 
-
     @GetMapping("/service/{serviceId}")
-    @PreAuthorize("hasAnyRole('SUPERVISOR','ADMIN','DEV')")
-    public ResponseEntity<?> getByService(@PathVariable("serviceId") long serviceId){
+    public List<UserDTO> getByService(@PathVariable("serviceId") long serviceId){
 
         if (!serviceRepository.existsById(serviceId))
-            return ResponseEntity.status(400).body("no such service");
+            throw new ApiException(ErrorCode.SERVICE_NOT_FOUND);
 
-        return ResponseEntity.ok(
-                storedUserRepository.findByAssignedServicesId(serviceId)
-                        .stream()
-                        .map(UserDTO::new)
-                        .toList()
-        );
+        return storedUserRepository.findByAssignedServicesId(serviceId)
+                .stream()
+                .map(UserDTO::new)
+                .toList();
+    }
+
+    private StoredUser controlled(Long id, RoleEnum actorRole){
+
+        StoredUser target = storedUserRepository.findById(id)
+                .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND));
+
+        if (!actorRole.hasControlOver(target.getRole()))
+            throw new ApiException(ErrorCode.NO_AUTHORITY);
+
+        return target;
     }
 
     public record UpdateRequest(@Nullable String name,@Nullable String password,@Nullable String role,@Nullable @Email String email) {}

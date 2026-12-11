@@ -71,6 +71,8 @@ public class RefreshTokenService {
                 .orElseThrow(() -> new RuntimeException("Token not found"));
 
         if (token.isRevoked()) {
+            if (token.getReplacedByTokenId() == null)
+                throw new RuntimeException("Token revoked");
 
             repository.revokeAllActiveByUser(token.getUser().getId(), Instant.now());
 

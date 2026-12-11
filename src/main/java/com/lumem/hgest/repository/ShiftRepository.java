@@ -7,8 +7,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 
 public interface ShiftRepository extends JpaRepository<Shift, Long> {
@@ -21,13 +21,11 @@ public interface ShiftRepository extends JpaRepository<Shift, Long> {
        """)
     boolean hasNoOpenShifts(@Param("userId") Long userId);
 
-
     Page<Shift> findByStoredUserId(long storedUserId, Pageable pageable);
 
     Page<Shift> findByStoredUserIdAndClosed(long storedUserId, boolean closed, Pageable pageable);
 
     Optional<Shift> findFirstByStoredUserIdAndClosedFalseOrderByIdDesc(long storedUserId);
-
 
     @Query("""
            SELECT COALESCE(SUM(s.totalMinutes), 0)
@@ -53,5 +51,30 @@ public interface ShiftRepository extends JpaRepository<Shift, Long> {
             LocalDate start,
             LocalDate end,
             Pageable pageable
+    );
+
+    List<Shift> findByServiceIdAndClosedFalseOrderByIdAsc(long serviceId);
+
+    boolean existsByStoredUserIdAndServiceIdAndClosedFalse(long userId, long serviceId);
+
+    List<Shift> findByServiceId(long serviceId);
+
+    @Query("""
+           SELECT COALESCE(SUM(s.totalMinutes), 0)
+           FROM Shift s
+           WHERE s.service.id = :serviceId
+           """)
+    Long sumTotalMinutesByService(@Param("serviceId") Long serviceId);
+
+    @Query("""
+           SELECT COALESCE(SUM(s.totalMinutes), 0)
+           FROM Shift s
+           WHERE s.service.id = :serviceId
+           AND s.openDate BETWEEN :start AND :end
+           """)
+    Long sumTotalMinutesByServiceInRange(
+            @Param("serviceId") Long serviceId,
+            @Param("start") LocalDate start,
+            @Param("end") LocalDate end
     );
 }

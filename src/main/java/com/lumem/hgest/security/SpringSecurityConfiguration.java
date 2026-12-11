@@ -1,6 +1,9 @@
 package com.lumem.hgest.security;
 
 import com.lumem.hgest.security.filter.JwtAuthFilter;
+import com.lumem.hgest.web.error.ApiErrorBody;
+import com.lumem.hgest.web.error.ErrorCode;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -20,6 +23,7 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.io.IOException;
 import java.util.List;
 
 @EnableWebSecurity
@@ -47,7 +51,6 @@ public class SpringSecurityConfiguration{
         return config.getAuthenticationManager();
     }
 
-
     @Bean
     public CorsConfigurationSource corsConfigurationSource(
             @Value("${hgest.cors.allowed-origins:}") List<String> allowedOrigins) {
@@ -63,7 +66,6 @@ public class SpringSecurityConfiguration{
         return source;
     }
 
-
     @Bean
     public SecurityFilterChain FilterChain(HttpSecurity http) throws Exception {
 
@@ -72,7 +74,15 @@ public class SpringSecurityConfiguration{
 
         http.authorizeHttpRequests(auth -> auth
                 .requestMatchers("/api/auth/**").permitAll()
+                .requestMatchers("/error").permitAll()
                 .anyRequest().authenticated()
+        );
+
+        http.exceptionHandling(e -> e
+                .authenticationEntryPoint((request, response, ex) ->
+                        writeError(response, ErrorCode.UNAUTHORIZED))
+                .accessDeniedHandler((request, response, ex) ->
+                        writeError(response, ErrorCode.FORBIDDEN))
         );
 
         http.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
@@ -81,6 +91,13 @@ public class SpringSecurityConfiguration{
         http.addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
+    }
+
+    private static void writeError(HttpServletResponse response, ErrorCode code) throws IOException {
+        response.setStatus(code.getStatus().value());
+        response.setContentType("application/json");
+        response.setCharacterEncoding("UTF-8");
+        response.getWriter().write(ApiErrorBody.of(code, null).toJson());
     }
 
 }

@@ -13,6 +13,7 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
@@ -81,6 +82,15 @@ public class PhotoStorage {
                         .contentLength(size)
                         .build(),
                 RequestBody.fromInputStream(content, size));
+    }
+
+    public void deleteQuietly(String key) {
+        if (key == null || client == null) return;
+        try {
+            client.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(key).build());
+        } catch (RuntimeException e) {
+            log.warn("could not delete stored photo {}", key, e);
+        }
     }
 
     public URL presignedGetUrl(String key, Duration validFor) {

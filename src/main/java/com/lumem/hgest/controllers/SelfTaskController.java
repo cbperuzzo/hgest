@@ -8,6 +8,8 @@ import com.lumem.hgest.repository.ShiftRepository;
 import com.lumem.hgest.repository.StoredUserRepository;
 import com.lumem.hgest.repository.TaskRepository;
 import com.lumem.hgest.security.SecurityUser;
+import com.lumem.hgest.web.error.ApiException;
+import com.lumem.hgest.web.error.ErrorCode;
 import jakarta.transaction.Transactional;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -16,7 +18,6 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.stream.Collectors;
 
 @RestController
@@ -37,23 +38,23 @@ public class SelfTaskController {
     }
 
     @GetMapping("/service/{serviceId}")
-    public ResponseEntity<?> getByService(
+    public List<TaskDTO> getByService(
             @PathVariable("serviceId") long serviceId,
             @RequestParam(required = false) Boolean done,
             @AuthenticationPrincipal SecurityUser caller
     ){
 
         if (!storedUserRepository.existsByIdAndAssignedServicesId(caller.getId(), serviceId))
-            return ResponseEntity.status(403).body("this user is not assigned to this service");
+            throw new ApiException(ErrorCode.NOT_ASSIGNED);
 
         if (!serviceRepository.existsById(serviceId))
-            return ResponseEntity.status(400).body("no such service");
+            throw new ApiException(ErrorCode.SERVICE_NOT_FOUND);
 
         List<Task> tasks = done == null
                 ? taskRepository.findByServiceId(serviceId)
                 : taskRepository.findByServiceIdAndDone(serviceId, done);
 
-        return ResponseEntity.ok(tasks.stream().map(TaskDTO::new).toList());
+        return tasks.stream().map(TaskDTO::new).toList();
     }
 
     @PostMapping("/{taskId}/done")
@@ -61,34 +62,25 @@ public class SelfTaskController {
 
         long userId = caller.getId();
 
-        if (!taskRepository.existsById(taskId))
-            return ResponseEntity.status(400).body("no such task");
-
-        Task task = taskRepository.getReferenceById(taskId);
+        Task task = taskRepository.findById(taskId)
+                .orElseThrow(() -> new ApiException(ErrorCode.TASK_NOT_FOUND));
 
         if (!storedUserRepository.existsByIdAndAssignedServicesId(userId, task.getService().getId()))
-            return ResponseEntity.status(403).body("this user is not assigned to the service of this task");
+            throw new ApiException(ErrorCode.NOT_ASSIGNED);
 
-        if (task.getService().isClosed())
-            return ResponseEntity.status(400).body("already closed");
+        Shift shift = shiftRepository.findFirstByStoredUserIdAndClosedFalseOrderByIdDesc(userId)
+                .orElseThrow(() -> new ApiException(ErrorCode.NO_OPEN_SHIFT));
 
-        Optional<Shift> openShift = shiftRepository.findFirstByStoredUserIdAndClosedFalseOrderByIdDesc(userId);
-
-        if (openShift.isEmpty())
-            return ResponseEntity.status(400).body("no open shift");
-
-
-        if (openShift.get().getService().getId() != task.getService().getId())
-            return ResponseEntity.status(400).body("the open shift of this user is not on the service of this task");
+        if (shift.getService().getId() != task.getService().getId())
+            throw new ApiException(ErrorCode.OPEN_SHIFT_ON_OTHER_SERVICE);
 
         task.setDone(true);
-        task.setCompletionShift(openShift.get());
+        task.setCompletionShift(shift);
 
         taskRepository.save(task);
 
         return ResponseEntity.ok().build();
     }
-
 
     @PostMapping("/done")
     public ResponseEntity<?> markTasksDone(@Valid @RequestBody MarkTasksDoneRequest request, @AuthenticationPrincipal SecurityUser caller){
@@ -96,24 +88,18 @@ public class SelfTaskController {
         long userId = caller.getId();
 
         if (request.taskIds() == null || request.taskIds().isEmpty())
-            return ResponseEntity.status(400).body("no tasks provided");
+            throw new ApiException(ErrorCode.NO_TASKS);
 
         if (request.taskIds().contains(null))
-            return ResponseEntity.status(400).body("task ids cannot be null");
+            throw new ApiException(ErrorCode.INVALID_ID, "task ids cannot be null");
 
-        Optional<Shift> openShift = shiftRepository.findFirstByStoredUserIdAndClosedFalseOrderByIdDesc(userId);
+        Shift shift = shiftRepository.findFirstByStoredUserIdAndClosedFalseOrderByIdDesc(userId)
+                .orElseThrow(() -> new ApiException(ErrorCode.NO_OPEN_SHIFT));
 
-        if (openShift.isEmpty())
-            return ResponseEntity.status(400).body("no open shift");
-
-        Shift shift = openShift.get();
         long serviceId = shift.getService().getId();
 
         if (!storedUserRepository.existsByIdAndAssignedServicesId(userId, serviceId))
-            return ResponseEntity.status(403).body("this user is not assigned to the service of this task");
-
-        if (shift.getService().isClosed())
-            return ResponseEntity.status(400).body("already closed");
+            throw new ApiException(ErrorCode.NOT_ASSIGNED);
 
         List<Long> wanted = request.taskIds().stream().distinct().toList();
         List<Task> found = taskRepository.findAllById(wanted);
@@ -121,7 +107,7 @@ public class SelfTaskController {
         if (found.size() != wanted.size()){
             List<Long> foundIds = found.stream().map(Task::getId).toList();
 
-            return ResponseEntity.status(400).body("no such task: " + wanted.stream()
+            throw new ApiException(ErrorCode.TASK_NOT_FOUND, "no such task: " + wanted.stream()
                     .filter(id -> !foundIds.contains(id))
                     .map(String::valueOf)
                     .collect(Collectors.joining(", ")));
@@ -133,7 +119,8 @@ public class SelfTaskController {
                 .collect(Collectors.joining(", "));
 
         if (!otherService.isEmpty())
-            return ResponseEntity.status(400).body("the open shift of this user is not on the service of these tasks: " + otherService);
+            throw new ApiException(ErrorCode.OPEN_SHIFT_ON_OTHER_SERVICE,
+                    "the open shift of this user is not on the service of these tasks: " + otherService);
 
         for (Task task : found){
             task.setDone(true);
@@ -145,22 +132,14 @@ public class SelfTaskController {
         return ResponseEntity.ok().build();
     }
 
-
     @PostMapping("/{taskId}/undone")
     public ResponseEntity<?> markTaskUndone(@PathVariable("taskId") long taskId, @AuthenticationPrincipal SecurityUser caller){
 
-        long userId = caller.getId();
+        Task task = taskRepository.findById(taskId)
+                .orElseThrow(() -> new ApiException(ErrorCode.TASK_NOT_FOUND));
 
-        if (!taskRepository.existsById(taskId))
-            return ResponseEntity.status(400).body("no such task");
-
-        Task task = taskRepository.getReferenceById(taskId);
-
-        if (!storedUserRepository.existsByIdAndAssignedServicesId(userId, task.getService().getId()))
-            return ResponseEntity.status(403).body("this user is not assigned to the service of this task");
-
-        if (task.getService().isClosed())
-            return ResponseEntity.status(400).body("already closed");
+        if (!storedUserRepository.existsByIdAndAssignedServicesId(caller.getId(), task.getService().getId()))
+            throw new ApiException(ErrorCode.NOT_ASSIGNED);
 
         task.setDone(false);
         task.setCompletionShift(null);
@@ -169,7 +148,6 @@ public class SelfTaskController {
 
         return ResponseEntity.ok().build();
     }
-
 
     public record MarkTasksDoneRequest(@NotNull List<Long> taskIds) { }
 }

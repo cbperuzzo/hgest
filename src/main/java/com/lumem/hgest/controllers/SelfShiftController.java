@@ -2,6 +2,7 @@ package com.lumem.hgest.controllers;
 
 import com.lumem.hgest.model.completion.CompletionStatus;
 import com.lumem.hgest.model.completion.ServiceCompletionRequest;
+import com.lumem.hgest.model.service.Service;
 import com.lumem.hgest.model.shift.Shift;
 import com.lumem.hgest.model.shift.ShiftDescription;
 import com.lumem.hgest.model.user.StoredUser;
@@ -11,6 +12,8 @@ import com.lumem.hgest.repository.ShiftRepository;
 import com.lumem.hgest.repository.StoredUserRepository;
 import com.lumem.hgest.repository.ServiceCompletionRequestRepository;
 import com.lumem.hgest.storage.PhotoStorage;
+import com.lumem.hgest.web.error.ApiException;
+import com.lumem.hgest.web.error.ErrorCode;
 import jakarta.annotation.Nullable;
 import jakarta.transaction.Transactional;
 import jakarta.validation.Valid;
@@ -69,28 +72,26 @@ public class SelfShiftController {
     }
 
     @PostMapping("/open")
-    public ResponseEntity<?> openShift(@Valid @RequestBody OpenShiftRequest request, @AuthenticationPrincipal SecurityUser caller){
+    public ShiftDescription openShift(@Valid @RequestBody OpenShiftRequest request, @AuthenticationPrincipal SecurityUser caller){
 
         long userId = caller.getId();
         StoredUser userRef = storedUserRepository.getReferenceById(userId);
 
-        if (!shiftRepository.hasNoOpenShifts(userId)){
-            return ResponseEntity.status(400).body("this user already has an open shift");
-        }
+        if (!shiftRepository.hasNoOpenShifts(userId))
+            throw new ApiException(ErrorCode.SHIFT_ALREADY_OPEN);
 
-        if (!serviceRepository.existsById(request.serviceId()))
-            return ResponseEntity.status(400).body("service not found");
+        Service service = serviceRepository.findById(request.serviceId())
+                .orElseThrow(() -> new ApiException(ErrorCode.SERVICE_NOT_FOUND));
 
         if (!storedUserRepository.existsByIdAndAssignedServicesId(userId, request.serviceId()))
-            return ResponseEntity.status(403).body("this user is not assigned to this service");
+            throw new ApiException(ErrorCode.NOT_ASSIGNED);
 
-        if (serviceRepository.getReferenceById(request.serviceId()).isClosed()){
-            return ResponseEntity.status(400).body("already closed");
-        }
+        if (service.isClosed())
+            throw new ApiException(ErrorCode.SERVICE_CLOSED);
 
         Shift shift = new Shift();
         shift.setClosed(false);
-        shift.setService(serviceRepository.getReferenceById(request.serviceId));
+        shift.setService(service);
         shift.setStoredUser(userRef);
         shift.setOpenDate(request.date());
         shift.setOpenTime(request.time());
@@ -98,9 +99,7 @@ public class SelfShiftController {
         shift.setSegment(request.segment());
         shift.setRegisteredOpening(Instant.now());
 
-        shiftRepository.save(shift);
-
-        return ResponseEntity.ok().build();
+        return new ShiftDescription(shiftRepository.save(shift));
     }
 
     @PostMapping("/close/{id}")
@@ -108,28 +107,24 @@ public class SelfShiftController {
 
         long userId = caller.getId();
 
-        if ( !shiftRepository.existsById(id) )
-            return ResponseEntity.status(400).body("no such shift found");
-
-        Shift shift = shiftRepository.getReferenceById(id);
+        Shift shift = shiftRepository.findById(id)
+                .orElseThrow(() -> new ApiException(ErrorCode.SHIFT_NOT_FOUND));
 
         if (shift.getStoredUser().getId() != userId)
-            return ResponseEntity.status(400).body("invalid user");
+            throw new ApiException(ErrorCode.SHIFT_NOT_OWNED);
 
         if (shift.isClosed())
-            return ResponseEntity.status(400).body("already closed");
+            throw new ApiException(ErrorCode.SHIFT_CLOSED);
 
-        
         if (Boolean.TRUE.equals(request.requestServiceDone())){
             long serviceId = shift.getService().getId();
 
             if (shift.getService().isClosed())
-                return ResponseEntity.status(400).body("service already closed");
+                throw new ApiException(ErrorCode.SERVICE_CLOSED);
 
-            
             if (completionRequestRepository.existsByShiftServiceIdAndStatusIn(
                     serviceId, List.of(CompletionStatus.UNDER_ANALYSIS, CompletionStatus.ACCEPTED)))
-                return ResponseEntity.status(400).body("service completion already requested");
+                throw new ApiException(ErrorCode.COMPLETION_ALREADY_REQUESTED);
         }
 
         shift.setClosed(true);
@@ -145,7 +140,6 @@ public class SelfShiftController {
                 shift.getOpenDate(),
                 shift.getOpenTime()
         );
-
 
         LocalDateTime close = LocalDateTime.of(
                 request.date(),
@@ -205,40 +199,33 @@ public class SelfShiftController {
         return ResponseEntity.ok(shiftRepository.sumTotalMinutesByUserInRange(id, start, end));
     }
 
-
-    
     @PostMapping(value = "/{id}/photo", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<?> uploadPhoto(@PathVariable("id") long id, @RequestParam("file") MultipartFile file, @AuthenticationPrincipal SecurityUser caller){
 
         long userId = caller.getId();
 
         if (!photoStorage.isConfigured())
-            return ResponseEntity.status(503).body("photo storage is not configured");
+            throw new ApiException(ErrorCode.PHOTO_STORAGE_UNAVAILABLE);
 
-        if (!shiftRepository.existsById(id))
-            return ResponseEntity.status(400).body("no such shift found");
-
-        Shift shift = shiftRepository.getReferenceById(id);
+        Shift shift = shiftRepository.findById(id)
+                .orElseThrow(() -> new ApiException(ErrorCode.SHIFT_NOT_FOUND));
 
         if (shift.getStoredUser().getId() != userId)
-            return ResponseEntity.status(400).body("invalid user");
-
-        if (shift.isClosed())
-            return ResponseEntity.status(400).body("already closed");
+            throw new ApiException(ErrorCode.SHIFT_NOT_OWNED);
 
         if (shift.getImageSource() != null)
-            return ResponseEntity.status(400).body("this shift already has a photo");
+            throw new ApiException(ErrorCode.PHOTO_ALREADY_EXISTS);
 
         if (file.isEmpty())
-            return ResponseEntity.status(400).body("empty photo");
+            throw new ApiException(ErrorCode.PHOTO_EMPTY);
 
         if (file.getSize() > MAX_PHOTO_BYTES)
-            return ResponseEntity.status(400).body("photo larger than " + (MAX_PHOTO_BYTES / (1024 * 1024)) + " MB");
+            throw new ApiException(ErrorCode.PHOTO_TOO_LARGE);
 
         String type = file.getContentType() == null ? "" : file.getContentType().split(";")[0].trim().toLowerCase();
 
         if (!PHOTO_TYPES.containsKey(type))
-            return ResponseEntity.status(400).body("unsupported image type (jpeg, png, webp or heic)");
+            throw new ApiException(ErrorCode.PHOTO_TYPE_UNSUPPORTED);
 
         String key = "shifts/" + id + "/" + UUID.randomUUID() + "." + PHOTO_TYPES.get(type);
 
@@ -246,7 +233,7 @@ public class SelfShiftController {
             photoStorage.put(key, type, content, file.getSize());
         } catch (IOException | RuntimeException e) {
             log.error("storing the photo of shift {} failed", id, e);
-            return ResponseEntity.status(502).body("could not store the photo, try again");
+            throw new ApiException(ErrorCode.PHOTO_STORE_FAILED);
         }
 
         shift.setImageSource(key);
@@ -255,11 +242,9 @@ public class SelfShiftController {
         return ResponseEntity.ok().build();
     }
 
-
     public record OpenShiftRequest(@NotNull long serviceId,@NotNull LocalDate date,@NotNull LocalTime time, String description, String segment) { }
 
     public record CloseShiftRequest(@NotNull LocalTime time, @NotNull LocalDate date, String description, @Nullable Boolean requestServiceDone) {
-
 
     }
 }
