@@ -406,11 +406,16 @@ def _(api, ctx):
     need(ctx, "admin_access")
     status, body = api.call("POST", "/api/service/open",
                             {"title": ctx["service_title"], "description": "opened by the test suite",
-                             "os": ctx["service_os"]},
+                             "os": ctx["service_os"], "expectedStartDate": "2030-01-15",
+                             "address": "Rua do Teste, 100", "clientName": "Cliente do Teste"},
                             token=ctx["admin_access"])
     expect(status, 200, body)
     if not isinstance(body, dict) or body.get("title") != ctx["service_title"] or not body.get("id"):
         raise AssertionError("expected the created service, got %r" % (body,))
+    for key, value in (("expectedStartDate", "2030-01-15"), ("address", "Rua do Teste, 100"),
+                       ("clientName", "Cliente do Teste")):
+        if body.get(key) != value:
+            raise AssertionError("%s not saved: %r" % (key, body.get(key)))
     ctx["service_id"] = body["id"]
     return "opened %s, id %s" % (ctx["service_title"], body["id"])
 
@@ -507,14 +512,24 @@ def _(api, ctx):
 def _(api, ctx):
     need(ctx, "admin_access", "service_id")
     status, body = api.call("POST", "/api/service/update/%s" % ctx["service_id"],
-                            {"description": "edited by the test suite"}, token=ctx["admin_access"])
+                            {"description": "edited by the test suite", "clientName": "Outro Cliente",
+                             "expectedStartDate": "2030-02-01"}, token=ctx["admin_access"])
     expect(status, 200, body)
 
     status, body = api.call("GET", "/api/service/%s" % ctx["service_id"], token=ctx["admin_access"])
     expect(status, 200, body)
     if body.get("description") != "edited by the test suite":
         raise AssertionError("description did not change: %r" % body.get("description"))
-    return "description updated"
+    if body.get("clientName") != "Outro Cliente" or body.get("expectedStartDate") != "2030-02-01":
+        raise AssertionError("client/expected start did not change: %r" % (body,))
+    if body.get("address") != "Rua do Teste, 100":
+        raise AssertionError("address should be kept when not sent: %r" % body.get("address"))
+
+    status, body = api.call("GET", "/api/service?all=true&q=outro%20cliente", token=ctx["admin_access"])
+    expect(status, 200, body)
+    if not has_id(body, ctx["service_id"]):
+        raise AssertionError("search by client name did not find the service")
+    return "description, client and expected start updated; searchable by client"
 
 
 @step("create tasks and get them back")

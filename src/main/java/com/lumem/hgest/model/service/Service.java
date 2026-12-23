@@ -27,6 +27,10 @@ public class Service {
 
     private boolean closed;
 
+    private LocalDate expectedStartDate;
+    private String address;
+    private String clientName;
+
     @OneToMany(fetch = FetchType.LAZY,mappedBy = "service")
     private Set<Shift> shifts = new LinkedHashSet<>();
 
@@ -126,6 +130,30 @@ public class Service {
 
     public void setClosed(boolean closed) {
         this.closed = closed;
+    }
+
+    public LocalDate getExpectedStartDate() {
+        return expectedStartDate;
+    }
+
+    public void setExpectedStartDate(LocalDate expectedStartDate) {
+        this.expectedStartDate = expectedStartDate;
+    }
+
+    public String getAddress() {
+        return address;
+    }
+
+    public void setAddress(String address) {
+        this.address = address;
+    }
+
+    public String getClientName() {
+        return clientName;
+    }
+
+    public void setClientName(String clientName) {
+        this.clientName = clientName;
     }
 
     public Set<StoredUser> getAssignees() {

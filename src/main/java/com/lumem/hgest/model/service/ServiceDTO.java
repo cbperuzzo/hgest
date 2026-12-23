@@ -12,7 +12,10 @@ public record ServiceDTO(
         LocalTime openTime,
         LocalDate closeDate,
         LocalTime closeTime,
-        boolean closed
+        boolean closed,
+        LocalDate expectedStartDate,
+        String address,
+        String clientName
 ) {
 
     public ServiceDTO(Service service) {
@@ -25,7 +28,10 @@ public record ServiceDTO(
                 service.getOpenTime(),
                 service.getCloseDate(),
                 service.getCloseTime(),
-                service.isClosed()
+                service.isClosed(),
+                service.getExpectedStartDate(),
+                service.getAddress(),
+                service.getClientName()
         );
     }
 }

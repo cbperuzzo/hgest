@@ -37,10 +37,12 @@ public interface ServiceRepository extends JpaRepository<Service,Long>, JpaSpeci
 
             if (q != null && !q.isBlank()) {
                 String text = q.trim();
-                var title = cb.like(cb.lower(root.get("title")), "%" + text.toLowerCase().replace("%", "\\%").replace("_", "\\_") + "%", '\\');
+                String pattern = "%" + text.toLowerCase().replace("%", "\\%").replace("_", "\\_") + "%";
+                var title = cb.like(cb.lower(root.get("title")), pattern, '\\');
+                var client = cb.like(cb.lower(root.get("clientName")), pattern, '\\');
                 predicates.add(text.matches("\\d{1,18}")
-                        ? cb.or(title, cb.equal(root.get("os"), Long.parseLong(text)))
-                        : title);
+                        ? cb.or(title, client, cb.equal(root.get("os"), Long.parseLong(text)))
+                        : cb.or(title, client));
             }
             if (closed != null)
                 predicates.add(cb.equal(root.get("closed"), closed));

@@ -16,6 +16,7 @@ import jakarta.annotation.Nullable;
 import jakarta.transaction.Transactional;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
@@ -58,6 +59,9 @@ public class ServiceController {
         service.setDescription(request.description());
         service.setClosed(false);
         service.setOs(request.os);
+        service.setExpectedStartDate(request.expectedStartDate());
+        service.setAddress(blankToNull(request.address()));
+        service.setClientName(blankToNull(request.clientName()));
 
         return new ServiceDTO(serviceRepository.save(service));
     }
@@ -110,6 +114,15 @@ public class ServiceController {
 
         if (request.os() != null)
             service.setOs(request.os());
+
+        if (request.expectedStartDate() != null)
+            service.setExpectedStartDate(request.expectedStartDate());
+
+        if (request.address() != null && !request.address().isBlank())
+            service.setAddress(request.address().trim());
+
+        if (request.clientName() != null && !request.clientName().isBlank())
+            service.setClientName(request.clientName().trim());
 
         return new ServiceDTO(serviceRepository.save(service));
     }
@@ -262,10 +275,28 @@ public class ServiceController {
         return found;
     }
 
-    public record OpenServiceRequest(@NotNull String title, String description,@NotNull Long os) {}
+    private static String blankToNull(String s){
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    public record OpenServiceRequest(
+            @NotNull String title,
+            String description,
+            @NotNull Long os,
+            @Nullable LocalDate expectedStartDate,
+            @Nullable @Size(max = 255) String address,
+            @Nullable @Size(max = 255) String clientName
+    ) {}
 
     public record AssignUsersRequest(@NotNull List<Long> userIds) {}
 
-    public record UpdateServiceRequest(@Nullable String title,@Nullable String description,@Nullable Long os) {}
+    public record UpdateServiceRequest(
+            @Nullable String title,
+            @Nullable String description,
+            @Nullable Long os,
+            @Nullable LocalDate expectedStartDate,
+            @Nullable @Size(max = 255) String address,
+            @Nullable @Size(max = 255) String clientName
+    ) {}
 
 }
