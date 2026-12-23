@@ -1,5 +1,6 @@
 package com.lumem.hgest.controllers;
 
+import com.lumem.hgest.model.service.AddressDTO;
 import com.lumem.hgest.model.service.Service;
 import com.lumem.hgest.model.service.ServiceDTO;
 import com.lumem.hgest.model.shift.Shift;
@@ -60,7 +61,7 @@ public class ServiceController {
         service.setClosed(false);
         service.setOs(request.os);
         service.setExpectedStartDate(request.expectedStartDate());
-        service.setAddress(blankToNull(request.address()));
+        service.setAddress(request.address() == null ? null : request.address().toAddress());
         service.setClientName(blankToNull(request.clientName()));
 
         return new ServiceDTO(serviceRepository.save(service));
@@ -118,8 +119,8 @@ public class ServiceController {
         if (request.expectedStartDate() != null)
             service.setExpectedStartDate(request.expectedStartDate());
 
-        if (request.address() != null && !request.address().isBlank())
-            service.setAddress(request.address().trim());
+        if (request.address() != null)
+            service.setAddress(request.address().toAddress());
 
         if (request.clientName() != null && !request.clientName().isBlank())
             service.setClientName(request.clientName().trim());
@@ -284,7 +285,7 @@ public class ServiceController {
             String description,
             @NotNull Long os,
             @Nullable LocalDate expectedStartDate,
-            @Nullable @Size(max = 255) String address,
+            @Nullable @Valid AddressDTO address,
             @Nullable @Size(max = 255) String clientName
     ) {}
 
@@ -295,7 +296,7 @@ public class ServiceController {
             @Nullable String description,
             @Nullable Long os,
             @Nullable LocalDate expectedStartDate,
-            @Nullable @Size(max = 255) String address,
+            @Nullable @Valid AddressDTO address,
             @Nullable @Size(max = 255) String clientName
     ) {}
 

@@ -28,7 +28,16 @@ public class Service {
     private boolean closed;
 
     private LocalDate expectedStartDate;
-    private String address;
+    @Embedded
+    @AttributeOverrides({
+            @AttributeOverride(name = "street", column = @Column(name = "address_street")),
+            @AttributeOverride(name = "number", column = @Column(name = "address_number")),
+            @AttributeOverride(name = "complement", column = @Column(name = "address_complement")),
+            @AttributeOverride(name = "neighborhood", column = @Column(name = "address_neighborhood")),
+            @AttributeOverride(name = "city", column = @Column(name = "address_city"))
+    })
+    private Address address;
+
     private String clientName;
 
     @OneToMany(fetch = FetchType.LAZY,mappedBy = "service")
@@ -140,11 +149,11 @@ public class Service {
         this.expectedStartDate = expectedStartDate;
     }
 
-    public String getAddress() {
+    public Address getAddress() {
         return address;
     }
 
-    public void setAddress(String address) {
+    public void setAddress(Address address) {
         this.address = address;
     }
 

@@ -40,18 +40,7 @@ public class SelfServiceController {
             @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable
     ){
 
-        long userId = caller.getId();
-        Page<Service> services;
-
-        if (q == null || q.isBlank()) {
-            services = serviceRepository.findByClosedFalseAndAssigneesId(userId, pageable);
-        }
-        else if (q.trim().matches("\\d{1,18}")) {
-            services = serviceRepository.findByClosedFalseAndAssigneesIdAndOs(userId, Long.parseLong(q.trim()), pageable);
-        }
-        else {
-            services = serviceRepository.findByClosedFalseAndAssigneesIdAndTitleContainingIgnoreCase(userId, q.trim(), pageable);
-        }
+        Page<Service> services = serviceRepository.findAll(ServiceRepository.availableTo(caller.getId(), q), pageable);
 
         return services.map(ServiceDTO::new);
     }

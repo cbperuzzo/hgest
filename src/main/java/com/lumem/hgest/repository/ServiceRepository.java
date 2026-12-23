@@ -27,23 +27,12 @@ public interface ServiceRepository extends JpaRepository<Service,Long>, JpaSpeci
 
     Page<Service> findByClosedTrueAndAssigneesId(long userId, Pageable pageable);
 
-    Page<Service> findByClosedFalseAndAssigneesIdAndTitleContainingIgnoreCase(long userId, String title, Pageable pageable);
-
-    Page<Service> findByClosedFalseAndAssigneesIdAndOs(long userId, long os, Pageable pageable);
-
     static Specification<Service> filters(String q, Boolean closed, LocalDate startDate, LocalDate endDate) {
         return (root, query, cb) -> {
             var predicates = new java.util.ArrayList<jakarta.persistence.criteria.Predicate>();
 
-            if (q != null && !q.isBlank()) {
-                String text = q.trim();
-                String pattern = "%" + text.toLowerCase().replace("%", "\\%").replace("_", "\\_") + "%";
-                var title = cb.like(cb.lower(root.get("title")), pattern, '\\');
-                var client = cb.like(cb.lower(root.get("clientName")), pattern, '\\');
-                predicates.add(text.matches("\\d{1,18}")
-                        ? cb.or(title, client, cb.equal(root.get("os"), Long.parseLong(text)))
-                        : cb.or(title, client));
-            }
+            if (q != null && !q.isBlank())
+                predicates.add(matchesText(root, cb, q));
             if (closed != null)
                 predicates.add(cb.equal(root.get("closed"), closed));
             if (startDate != null)
@@ -53,5 +42,30 @@ public interface ServiceRepository extends JpaRepository<Service,Long>, JpaSpeci
 
             return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
         };
+    }
+
+    static Specification<Service> availableTo(long userId, String q) {
+        return (root, query, cb) -> {
+            var predicates = new java.util.ArrayList<jakarta.persistence.criteria.Predicate>();
+            predicates.add(cb.isFalse(root.get("closed")));
+            predicates.add(cb.equal(root.join("assignees").get("id"), userId));
+            if (q != null && !q.isBlank())
+                predicates.add(matchesText(root, cb, q));
+            return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
+        };
+    }
+
+    private static jakarta.persistence.criteria.Predicate matchesText(
+            jakarta.persistence.criteria.Root<Service> root,
+            jakarta.persistence.criteria.CriteriaBuilder cb,
+            String q
+    ) {
+        String text = q.trim();
+        String pattern = "%" + text.toLowerCase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        var title = cb.like(cb.lower(root.get("title")), pattern, '\\');
+        var client = cb.like(cb.lower(root.get("clientName")), pattern, '\\');
+        return text.matches("\\d{1,18}")
+                ? cb.or(title, client, cb.equal(root.get("os"), Long.parseLong(text)))
+                : cb.or(title, client);
     }
 }

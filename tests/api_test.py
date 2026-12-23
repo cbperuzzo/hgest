@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import date
 
@@ -401,18 +402,22 @@ def _(api, ctx):
     return "refused with %s" % status
 
 
+TEST_ADDRESS = {"street": "Rua do Teste", "number": "100", "complement": "Sala 2",
+                "neighborhood": "Centro", "city": "Florianópolis"}
+
+
 @step("open a service")
 def _(api, ctx):
     need(ctx, "admin_access")
     status, body = api.call("POST", "/api/service/open",
                             {"title": ctx["service_title"], "description": "opened by the test suite",
                              "os": ctx["service_os"], "expectedStartDate": "2030-01-15",
-                             "address": "Rua do Teste, 100", "clientName": "Cliente do Teste"},
+                             "address": TEST_ADDRESS, "clientName": "Cliente do Teste"},
                             token=ctx["admin_access"])
     expect(status, 200, body)
     if not isinstance(body, dict) or body.get("title") != ctx["service_title"] or not body.get("id"):
         raise AssertionError("expected the created service, got %r" % (body,))
-    for key, value in (("expectedStartDate", "2030-01-15"), ("address", "Rua do Teste, 100"),
+    for key, value in (("expectedStartDate", "2030-01-15"), ("address", TEST_ADDRESS),
                        ("clientName", "Cliente do Teste")):
         if body.get(key) != value:
             raise AssertionError("%s not saved: %r" % (key, body.get(key)))
@@ -522,8 +527,14 @@ def _(api, ctx):
         raise AssertionError("description did not change: %r" % body.get("description"))
     if body.get("clientName") != "Outro Cliente" or body.get("expectedStartDate") != "2030-02-01":
         raise AssertionError("client/expected start did not change: %r" % (body,))
-    if body.get("address") != "Rua do Teste, 100":
+    if body.get("address") != TEST_ADDRESS:
         raise AssertionError("address should be kept when not sent: %r" % body.get("address"))
+
+    status, body = api.call("POST", "/api/service/update/%s" % ctx["service_id"],
+                            {"address": dict(TEST_ADDRESS, complement="  ")}, token=ctx["admin_access"])
+    expect(status, 200, body)
+    if body.get("address") != dict(TEST_ADDRESS, complement=None):
+        raise AssertionError("address not replaced: %r" % body.get("address"))
 
     status, body = api.call("GET", "/api/service?all=true&q=outro%20cliente", token=ctx["admin_access"])
     expect(status, 200, body)
@@ -616,6 +627,30 @@ def _(api, ctx):
     if body.get("id") != ctx["service_id"]:
         raise AssertionError("expected the service, got %r" % (body,))
     return "got %s" % body.get("title")
+
+
+@step("a worker searches their open services by client, title and OS")
+def _(api, ctx):
+    need(ctx, "worker_access", "service_id")
+    status, service = api.call("GET", "/api/service/self/%s" % ctx["service_id"], token=ctx["worker_access"])
+    expect(status, 200, service)
+    client = service.get("clientName")
+    if not client:
+        raise AssertionError("the test service should have a client name by now")
+
+    for q in (client.upper(), service["title"], str(service["os"])):
+        status, body = api.call("GET", "/api/service/self/available?q=%s" % urllib.parse.quote(q),
+                                token=ctx["worker_access"])
+        expect(status, 200, body)
+        if not has_id(body, ctx["service_id"]):
+            raise AssertionError("search %r did not find the service" % q)
+
+    status, body = api.call("GET", "/api/service/self/available?q=%s" % urllib.parse.quote("no such client %_"),
+                            token=ctx["worker_access"])
+    expect(status, 200, body)
+    if has_id(body, ctx["service_id"]):
+        raise AssertionError("a search that matches nothing still listed the service")
+    return "found by client, title and OS"
 
 
 @step("no open shift before opening one")
@@ -1103,6 +1138,7 @@ def _(api, ctx):
 # runner
 # --------------------------------------------------------------------------
 
+
 def new_context(user, password):
     suffix = str(int(time.time()))
     return {
@@ -1144,6 +1180,7 @@ def run(base, user, password, report):
 # terminal front end
 # --------------------------------------------------------------------------
 
+
 def main_cli(args):
     width = max(len(name) for name, _ in STEPS)
 
@@ -1159,6 +1196,7 @@ def main_cli(args):
 # --------------------------------------------------------------------------
 # window
 # --------------------------------------------------------------------------
+
 
 def main_gui(args):
     import tkinter as tk
