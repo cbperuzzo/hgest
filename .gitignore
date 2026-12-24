@@ -39,6 +39,9 @@ src/main/resources/application.properties
 
 bugfixes.md
 docker-compose.yml
+docker-compose.prod.yaml
+Caddyfile
 
 .env
+.env.prod
 backups/
