@@ -140,6 +140,13 @@ def has_id(body, wanted):
     return any(row.get("id") == wanted for row in items(body))
 
 
+def assert_expected_start_order(rows):
+    dates = [row.get("expectedStartDate") for row in rows]
+    filled = [d for d in dates if d]
+    if dates[:len(filled)] != filled or filled != sorted(filled):
+        raise AssertionError("services not ordered by expected start (nulls last): %r" % dates)
+
+
 # --------------------------------------------------------------------------
 # the steps
 # --------------------------------------------------------------------------
@@ -540,7 +547,21 @@ def _(api, ctx):
     expect(status, 200, body)
     if not has_id(body, ctx["service_id"]):
         raise AssertionError("search by client name did not find the service")
-    return "description, client and expected start updated; searchable by client"
+
+    status, body = api.call("GET", "/api/service?all=true&expectedStart=2030-02-01&expectedEnd=2030-02-01",
+                            token=ctx["admin_access"])
+    expect(status, 200, body)
+    if not has_id(body, ctx["service_id"]):
+        raise AssertionError("expected start range did not find the service")
+    status, body = api.call("GET", "/api/service?all=true&expectedStart=2030-02-02", token=ctx["admin_access"])
+    expect(status, 200, body)
+    if has_id(body, ctx["service_id"]):
+        raise AssertionError("service listed outside its expected start range")
+
+    status, body = api.call("GET", "/api/service?all=true&size=50", token=ctx["admin_access"])
+    expect(status, 200, body)
+    assert_expected_start_order(items(body))
+    return "description, client and expected start updated; searchable by client and expected start"
 
 
 @step("create tasks and get them back")
@@ -650,7 +671,15 @@ def _(api, ctx):
     expect(status, 200, body)
     if has_id(body, ctx["service_id"]):
         raise AssertionError("a search that matches nothing still listed the service")
-    return "found by client, title and OS"
+
+    expected = service.get("expectedStartDate")
+    status, body = api.call("GET", "/api/service/self/available?expectedStart=%s&expectedEnd=%s" % (expected, expected),
+                            token=ctx["worker_access"])
+    expect(status, 200, body)
+    if not has_id(body, ctx["service_id"]):
+        raise AssertionError("expected start range did not find the service")
+    assert_expected_start_order(items(body))
+    return "found by client, title, OS and expected start"
 
 
 @step("no open shift before opening one")

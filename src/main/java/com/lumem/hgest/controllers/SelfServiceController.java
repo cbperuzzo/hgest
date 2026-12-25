@@ -20,6 +20,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
+
 @RestController
 @RequestMapping("api/service/self")
 @Transactional
@@ -37,10 +39,13 @@ public class SelfServiceController {
     public Page<ServiceDTO> getAvailable(
             @AuthenticationPrincipal SecurityUser caller,
             @RequestParam(required = false) String q,
-            @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable
+            @RequestParam(required = false) LocalDate expectedStart,
+            @RequestParam(required = false) LocalDate expectedEnd,
+            @PageableDefault(size = 20) Pageable pageable
     ){
 
-        Page<Service> services = serviceRepository.findAll(ServiceRepository.availableTo(caller.getId(), q), pageable);
+        Page<Service> services = serviceRepository.findAll(
+                ServiceRepository.availableTo(caller.getId(), q, expectedStart, expectedEnd), pageable);
 
         return services.map(ServiceDTO::new);
     }

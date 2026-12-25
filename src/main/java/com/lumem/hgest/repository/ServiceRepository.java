@@ -27,7 +27,8 @@ public interface ServiceRepository extends JpaRepository<Service,Long>, JpaSpeci
 
     Page<Service> findByClosedTrueAndAssigneesId(long userId, Pageable pageable);
 
-    static Specification<Service> filters(String q, Boolean closed, LocalDate startDate, LocalDate endDate) {
+    static Specification<Service> filters(String q, Boolean closed, LocalDate startDate, LocalDate endDate,
+                                          LocalDate expectedStart, LocalDate expectedEnd) {
         return (root, query, cb) -> {
             var predicates = new java.util.ArrayList<jakarta.persistence.criteria.Predicate>();
 
@@ -39,20 +40,54 @@ public interface ServiceRepository extends JpaRepository<Service,Long>, JpaSpeci
                 predicates.add(cb.greaterThanOrEqualTo(root.get("openDate"), startDate));
             if (endDate != null)
                 predicates.add(cb.lessThanOrEqualTo(root.get("openDate"), endDate));
+            addExpectedRange(predicates, root, cb, expectedStart, expectedEnd);
 
+            orderByExpectedStart(root, query, cb);
             return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
         };
     }
 
-    static Specification<Service> availableTo(long userId, String q) {
+    static Specification<Service> availableTo(long userId, String q, LocalDate expectedStart, LocalDate expectedEnd) {
         return (root, query, cb) -> {
             var predicates = new java.util.ArrayList<jakarta.persistence.criteria.Predicate>();
             predicates.add(cb.isFalse(root.get("closed")));
             predicates.add(cb.equal(root.join("assignees").get("id"), userId));
             if (q != null && !q.isBlank())
                 predicates.add(matchesText(root, cb, q));
+            addExpectedRange(predicates, root, cb, expectedStart, expectedEnd);
+
+            orderByExpectedStart(root, query, cb);
             return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
         };
+    }
+
+    private static void addExpectedRange(
+            java.util.List<jakarta.persistence.criteria.Predicate> predicates,
+            jakarta.persistence.criteria.Root<Service> root,
+            jakarta.persistence.criteria.CriteriaBuilder cb,
+            LocalDate expectedStart,
+            LocalDate expectedEnd
+    ) {
+        if (expectedStart != null)
+            predicates.add(cb.greaterThanOrEqualTo(root.get("expectedStartDate"), expectedStart));
+        if (expectedEnd != null)
+            predicates.add(cb.lessThanOrEqualTo(root.get("expectedStartDate"), expectedEnd));
+    }
+
+    private static void orderByExpectedStart(
+            jakarta.persistence.criteria.Root<Service> root,
+            jakarta.persistence.criteria.CriteriaQuery<?> query,
+            jakarta.persistence.criteria.CriteriaBuilder cb
+    ) {
+        Class<?> type = query.getResultType();
+        if (Long.class.equals(type) || long.class.equals(type))
+            return;
+        jakarta.persistence.criteria.Path<LocalDate> expected = root.get("expectedStartDate");
+        query.orderBy(
+                cb.asc(cb.selectCase().when(cb.isNull(expected), 1).otherwise(0)),
+                cb.asc(expected),
+                cb.desc(root.get("id"))
+        );
     }
 
     private static jakarta.persistence.criteria.Predicate matchesText(

@@ -185,6 +185,8 @@ public class ServiceController {
             @RequestParam(required = false) Boolean closed,
             @RequestParam(required = false) LocalDate startDate,
             @RequestParam(required = false) LocalDate endDate,
+            @RequestParam(required = false) LocalDate expectedStart,
+            @RequestParam(required = false) LocalDate expectedEnd,
             @RequestParam(defaultValue = "false") boolean all,
             @PageableDefault(size = 5) Pageable pageable
     ){
@@ -194,7 +196,7 @@ public class ServiceController {
         }
 
         return serviceRepository
-                .findAll(ServiceRepository.filters(q, closed, startDate, endDate), pageable)
+                .findAll(ServiceRepository.filters(q, closed, startDate, endDate, expectedStart, expectedEnd), pageable)
                 .map(ServiceDTO::new);
     }
 
