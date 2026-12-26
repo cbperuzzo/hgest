@@ -12,6 +12,7 @@ public enum ErrorCode {
     PHOTO_NOT_FOUND(HttpStatus.NOT_FOUND, "this shift has no such photo"),
     CLIENT_NOT_FOUND(HttpStatus.NOT_FOUND, "no such client"),
     ADDRESS_NOT_FOUND(HttpStatus.NOT_FOUND, "this client has no such address"),
+    SCHEDULE_NOT_FOUND(HttpStatus.NOT_FOUND, "no such schedule"),
 
     NOT_ASSIGNED(HttpStatus.FORBIDDEN, "this user is not assigned to this service"),
     SHIFT_NOT_OWNED(HttpStatus.FORBIDDEN, "this shift belongs to another user"),
@@ -27,6 +28,7 @@ public enum ErrorCode {
     NO_OPEN_SHIFT(HttpStatus.CONFLICT, "no open shift"),
     OPEN_SHIFT_ON_OTHER_SERVICE(HttpStatus.CONFLICT, "the open shift of this user is on another service"),
     PHOTO_LIMIT_REACHED(HttpStatus.CONFLICT, "this shift already has 16 photos"),
+    SCHEDULE_OVERLAP(HttpStatus.CONFLICT, "the user is already scheduled in this period"),
     USER_INACTIVE(HttpStatus.CONFLICT, "inactive user"),
     USER_HAS_OPEN_SHIFT(HttpStatus.CONFLICT, "the user has an open shift on this service"),
     USER_NAME_TAKEN(HttpStatus.CONFLICT, "a user with this exact name is already in the database"),
@@ -45,6 +47,7 @@ public enum ErrorCode {
     ROLE_NOT_FOUND(HttpStatus.BAD_REQUEST, "no such role found"),
     NOTE_TOO_LONG(HttpStatus.BAD_REQUEST, "note longer than 255 characters"),
     INVALID_EXPECTED_PERIOD(HttpStatus.BAD_REQUEST, "the expected end must come after the expected start, and times need their dates"),
+    INVALID_SCHEDULE_PERIOD(HttpStatus.BAD_REQUEST, "the schedule must end after it starts"),
     INVALID_DOCUMENT(HttpStatus.BAD_REQUEST, "invalid CPF or CNPJ"),
     ADDRESS_EMPTY(HttpStatus.BAD_REQUEST, "the address is empty"),
     WRONG_PASSWORD(HttpStatus.BAD_REQUEST, "the current password is wrong"),
