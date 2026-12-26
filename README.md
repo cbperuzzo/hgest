@@ -90,7 +90,7 @@ Each resource has one list endpoint. Filters are optional query parameters and a
 | --- | --- | --- |
 | `GET /api/service` | SUPERVISOR+ | `q` (client or OS), `os`, `closed`, `startDate`, `endDate`, `expectedStart`, `expectedEnd`, `all` |
 | `GET /api/service/self` | any user, only services assigned to them | the same, without `all` |
-| `GET /api/shift` | SUPERVISOR+ | `userId`, `serviceId`, `closed`, `start`, `end`, `all` |
+| `GET /api/shift` | SUPERVISOR+ | `userId`, `userName` (part of the name), `serviceId`, `closed`, `start`, `end`, `all` |
 | `GET /api/shift/self` | any user, only their own shifts | `serviceId`, `closed`, `start`, `end` |
 | `GET /api/task` | SUPERVISOR+ | `serviceId` (required), `done` |
 | `GET /api/task/self` | any user assigned to the service | `serviceId` (required), `done` |
@@ -101,5 +101,11 @@ Each resource has one list endpoint. Filters are optional query parameters and a
 `GET /api/service` and `GET /api/shift` cover only the last month (by opening date) when no dates are sent;
 `all=true` lifts that. For shifts, a missing `end` means today and a missing `start` means one month before `end`.
 The `/self` lists have no default window.
+
+`GET /api/shift/total` takes the same filters as `GET /api/shift` and answers the sum of the minutes of those shifts.
+
+`GET /api/service/self` is ordered by expected start: first from yesterday onwards, nearest first; then the older ones,
+most recent first; then those without a date. "Yesterday" is read in `hgest.timezone` (`HGEST_TIMEZONE`, default
+`America/Sao_Paulo`). A `sort` parameter replaces this order.
 
 To add a filter, add a field to the `*Filter` record and a condition to the matching class in `repository/spec`.

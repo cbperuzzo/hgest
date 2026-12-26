@@ -22,7 +22,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 DEFAULT_BASE = "http://localhost:8080"
 DEFAULT_USER = "admin"
@@ -619,7 +619,7 @@ def _(api, ctx):
 @step("list services with filters")
 def _(api, ctx):
     need(ctx, "admin_access", "service_id")
-    status, body = api.call("GET", "/api/service?closed=false", token=ctx["admin_access"])
+    status, body = api.call("GET", "/api/service?closed=false&size=1000", token=ctx["admin_access"])
     expect(status, 200, body)
     if not any(row.get("id") == ctx["service_id"] for row in items(body)):
         raise AssertionError("service not in the filtered list")
@@ -871,6 +871,35 @@ def _(api, ctx):
         raise AssertionError("expected start range did not find the service")
     assert_expected_start_order(items(body))
     return "found by client, OS and expected start"
+
+
+@step("a worker's services: nearest expected start first, with a day of grace")
+def _(api, ctx):
+    need(ctx, "admin_access", "worker_access", "worker_id")
+    today = datetime.now(timezone(timedelta(hours=-3))).date()
+    created = {}
+    try:
+        for days in (None, -30, 9, -2, 0, -1, 2):
+            start = None if days is None else (today + timedelta(days=days)).isoformat()
+            status, body = api.call("POST", "/api/service/open",
+                                    {"os": ctx["service_os"] + 5, "expectedStartDate": start}, token=ctx["admin_access"])
+            expect(status, 200, body)
+            created[body["id"]] = days
+            status, body = api.call("POST", "/api/service/assign/%s" % body["id"], {"userIds": [ctx["worker_id"]]},
+                                    token=ctx["admin_access"])
+            expect(status, 200, body)
+        order = []
+        for page in range(4):
+            status, body = api.call("GET", "/api/service/self?closed=false&size=2&page=%d&os=%s" % (page, ctx["service_os"] + 5),
+                                    token=ctx["worker_access"])
+            expect(status, 200, body)
+            order += [created[row["id"]] for row in items(body)]
+        if order != [-1, 0, 2, 9, -2, -30, None]:
+            raise AssertionError("unexpected order: %r" % (order,))
+    finally:
+        for service_id in created:
+            api.call("DELETE", "/api/service/%s" % service_id, token=ctx["admin_access"])
+    return "yesterday, today, future, then older, then undated"
 
 
 @step("no open shift before opening one")
@@ -1263,6 +1292,40 @@ def _(api, ctx):
     if not isinstance(body, int) or body < 540:
         raise AssertionError("expected at least 540, got %r" % (body,))
     return "%s minutes" % body
+
+
+@step("an admin can search and total the shifts of a service")
+def _(api, ctx):
+    need(ctx, "admin_access", "service_id", "worker_id", "worker_access")
+    status, worker = api.call("GET", "/api/user/%s" % ctx["worker_id"], token=ctx["admin_access"])
+    expect(status, 200, worker)
+    name = urllib.parse.quote(worker["userName"][2:].upper())
+    base = "?all=true&size=100&serviceId=%s" % ctx["service_id"]
+    status, body = api.call("GET", "/api/shift" + base, token=ctx["admin_access"])
+    expect(status, 200, body)
+    rows = items(body)
+    if not rows:
+        raise AssertionError("no shifts to search")
+    day = rows[0]["openDate"]
+    checks = {
+        "": rows,
+        "&userName=" + name: [r for r in rows if r["userId"] == ctx["worker_id"]],
+        "&userName=nobody-has-this": [],
+        "&closed=true": [r for r in rows if r["closed"]],
+        "&start=%s&end=%s" % (day, day): [r for r in rows if r["openDate"] == day],
+        "&start=2099-01-01": [],
+    }
+    for query, wanted in checks.items():
+        status, body = api.call("GET", "/api/shift" + base + query, token=ctx["admin_access"])
+        expect(status, 200, body)
+        if {r["id"] for r in items(body)} != {r["id"] for r in wanted}:
+            raise AssertionError("wrong shifts for %r" % query)
+        status, total = api.call("GET", "/api/shift/total" + base + query, token=ctx["admin_access"])
+        expect(status, 200, total)
+        if total != sum(r["totalMinutes"] or 0 for r in wanted):
+            raise AssertionError("wrong total for %r: %r" % (query, total))
+    denied(*api.call("GET", "/api/shift/total" + base, token=ctx["worker_access"]))
+    return "by name, status and day; totals match"
 
 
 @step("an admin can list shifts by service")

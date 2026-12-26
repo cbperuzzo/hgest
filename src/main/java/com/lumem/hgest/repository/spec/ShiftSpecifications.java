@@ -13,6 +13,7 @@ public final class ShiftSpecifications {
     public static Specification<Shift> matching(ShiftFilter filter) {
         return Specification.allOf(
                 user(filter.userId()),
+                userName(filter.userName()),
                 service(filter.serviceId()),
                 closed(filter.closed()),
                 from(filter.start()),
@@ -36,6 +37,12 @@ public final class ShiftSpecifications {
 
     private static Specification<Shift> user(Long userId) {
         return (root, query, cb) -> userId == null ? null : cb.equal(root.get("storedUser").get("id"), userId);
+    }
+
+    private static Specification<Shift> userName(String name) {
+        return (root, query, cb) -> name == null || name.isBlank()
+                ? null
+                : cb.like(cb.lower(root.get("storedUser").get("userName")), LikePattern.contains(name.trim()), LikePattern.ESCAPE);
     }
 
     private static Specification<Shift> service(Long serviceId) {

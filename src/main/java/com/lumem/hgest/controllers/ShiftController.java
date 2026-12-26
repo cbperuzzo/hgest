@@ -8,6 +8,7 @@ import com.lumem.hgest.model.task.Task;
 import com.lumem.hgest.repository.ServiceCompletionRequestRepository;
 import com.lumem.hgest.repository.ServiceRepository;
 import com.lumem.hgest.repository.ShiftRepository;
+import com.lumem.hgest.repository.ShiftTotals;
 import com.lumem.hgest.repository.TaskRepository;
 import com.lumem.hgest.repository.spec.DateRange;
 import com.lumem.hgest.repository.spec.ShiftSpecifications;
@@ -44,13 +45,15 @@ public class ShiftController {
     private final TaskRepository taskRepository;
     private final ServiceCompletionRequestRepository completionRequestRepository;
     private final PhotoStorage photoStorage;
+    private final ShiftTotals shiftTotals;
 
-    public ShiftController(ShiftRepository shiftRepository, ServiceRepository serviceRepository, TaskRepository taskRepository, ServiceCompletionRequestRepository completionRequestRepository, PhotoStorage photoStorage) {
+    public ShiftController(ShiftRepository shiftRepository, ServiceRepository serviceRepository, TaskRepository taskRepository, ServiceCompletionRequestRepository completionRequestRepository, PhotoStorage photoStorage, ShiftTotals shiftTotals) {
         this.shiftRepository = shiftRepository;
         this.serviceRepository = serviceRepository;
         this.taskRepository = taskRepository;
         this.completionRequestRepository = completionRequestRepository;
         this.photoStorage = photoStorage;
+        this.shiftTotals = shiftTotals;
     }
 
     @GetMapping("/{id}/photo")
@@ -172,6 +175,13 @@ public class ShiftController {
                 .findAll(ShiftSpecifications.matching(filter)
                         .and(ShiftSpecifications.lastMonthByDefault(filter)), pageable)
                 .map(ShiftDescription::new);
+    }
+
+    @GetMapping("/total")
+    public long total(ShiftFilter filter) {
+
+        return shiftTotals.minutes(ShiftSpecifications.matching(filter)
+                .and(ShiftSpecifications.lastMonthByDefault(filter)));
     }
 
     @GetMapping("/user/{userId}/total")
