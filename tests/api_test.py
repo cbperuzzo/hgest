@@ -414,36 +414,186 @@ TEST_ADDRESS = {"street": "Rua do Teste", "number": "100", "complement": "Sala 2
                 "neighborhood": "Centro", "city": "Florianópolis"}
 
 
-@step("open a service")
+def cpf(seed):
+    digits = [int(d) for d in str(seed)[-9:].zfill(9)]
+    for size in (10, 11):
+        rest = sum(d * w for d, w in zip(digits, range(size, 1, -1))) % 11
+        digits.append(0 if rest < 2 else 11 - rest)
+    return "".join(map(str, digits))
+
+
+@step("register a client with an address")
 def _(api, ctx):
     need(ctx, "admin_access")
-    status, body = api.call("POST", "/api/service/open",
-                            {"title": ctx["service_title"], "description": "opened by the test suite",
-                             "os": ctx["service_os"], "expectedStartDate": "2030-01-15",
-                             "address": TEST_ADDRESS, "clientName": "Cliente do Teste"},
-                            token=ctx["admin_access"])
+    ctx["client_document"] = cpf(int(time.time()))
+    d = ctx["client_document"]
+    status, body = api.call("POST", "/api/client/create",
+                            {"client": {"name": "  " + ctx["client_name"] + " ", "phone": "48 99999-0000",
+                                        "email": "cliente@teste.com",
+                                        "document": "%s.%s.%s-%s" % (d[:3], d[3:6], d[6:9], d[9:])},
+                             "address": TEST_ADDRESS}, token=ctx["admin_access"])
     expect(status, 200, body)
-    if not isinstance(body, dict) or body.get("title") != ctx["service_title"] or not body.get("id"):
-        raise AssertionError("expected the created service, got %r" % (body,))
-    for key, value in (("expectedStartDate", "2030-01-15"), ("address", TEST_ADDRESS),
-                       ("clientName", "Cliente do Teste")):
+    wanted = {"name": ctx["client_name"], "phone": "48 99999-0000", "email": "cliente@teste.com", "document": d}
+    for key, value in wanted.items():
         if body.get(key) != value:
             raise AssertionError("%s not saved: %r" % (key, body.get(key)))
-    ctx["service_id"] = body["id"]
-    return "opened %s, id %s" % (ctx["service_title"], body["id"])
+    address = body["addresses"][0]
+    if {k: address.get(k) for k in TEST_ADDRESS} != TEST_ADDRESS or not address.get("id"):
+        raise AssertionError("address not saved: %r" % (address,))
+    ctx["client_id"], ctx["address_id"] = body["id"], address["id"]
+    return "id %s" % body["id"]
 
 
-@step("find the service by title")
+@step("client data is validated")
+def _(api, ctx):
+    need(ctx, "admin_access", "client_id")
+
+    def create(client, address=None):
+        return api.call("POST", "/api/client/create", {"client": client, "address": address}, token=ctx["admin_access"])
+
+    for document in ("123.456.789-00", "111.111.111-11", "11.222.333/0001-80", "12.ABC.345/01DE-34", "123"):
+        status, body = create({"name": "x", "document": document})
+        expect_error(status, body, 400, "INVALID_DOCUMENT")
+    status, body = create({"name": "x", "document": ctx["client_document"]})
+    expect_error(status, body, 409, "DOCUMENT_TAKEN")
+    for client in ({"name": " "}, {"name": "x", "email": "nope"}, None):
+        status, body = create(client)
+        expect_error(status, body, 400, "VALIDATION_FAILED")
+    status, body = create({"name": "rolled_back_" + ctx["client_name"]}, {"street": " "})
+    expect_error(status, body, 400, "ADDRESS_EMPTY")
+    status, body = api.call("GET", "/api/client?q=rolled_back_" + ctx["client_name"], token=ctx["admin_access"])
+    expect(status, 200, body)
+    if items(body):
+        raise AssertionError("a client was kept after its address was refused")
+    return "bad documents, duplicates and blanks refused"
+
+
+@step("numeric and alphanumeric CNPJ are accepted")
 def _(api, ctx):
     need(ctx, "admin_access")
-    status, body = api.call("GET", "/api/service?all=true&q=" + ctx["service_title"],
+    done = []
+    for document in ("11.222.333/0001-81", "12.ABC.345/01DE-35"):
+        status, body = api.call("POST", "/api/client/create", {"client": {"name": "cnpj", "document": document}},
+                                token=ctx["admin_access"])
+        if status == 409:
+            continue
+        expect(status, 200, body)
+        done.append(body["document"])
+        status, body = api.call("DELETE", "/api/client/%s" % body["id"], token=ctx["admin_access"])
+        expect(status, 204, body)
+    return ", ".join(done)
+
+
+@step("search clients by name and document")
+def _(api, ctx):
+    need(ctx, "admin_access", "client_id")
+    d = ctx["client_document"]
+    for q in (ctx["client_name"].upper(), d, "%s.%s" % (d[:3], d[3:6])):
+        status, body = api.call("GET", "/api/client?size=100&q=" + urllib.parse.quote(q), token=ctx["admin_access"])
+        expect(status, 200, body)
+        if not has_id(body, ctx["client_id"]):
+            raise AssertionError("search %r did not find the client" % q)
+    return "found"
+
+
+@step("edit a client and its addresses")
+def _(api, ctx):
+    need(ctx, "admin_access", "client_id")
+    base = "/api/client/%s" % ctx["client_id"]
+    status, body = api.call("POST", "/api/client/update/%s" % ctx["client_id"],
+                            {"name": ctx["client_name"], "document": ctx["client_document"]}, token=ctx["admin_access"])
+    expect(status, 200, body)
+    if body.get("phone") is not None or body.get("document") != ctx["client_document"]:
+        raise AssertionError("client not replaced: %r" % (body,))
+    status, body = api.call("POST", base + "/address/create", {"street": "Rua B"}, token=ctx["admin_access"])
+    expect(status, 200, body)
+    ctx["second_address_id"] = body["id"]
+    status, body = api.call("POST", base + "/address/create", {"street": "Rua C"}, token=ctx["admin_access"])
+    expect(status, 200, body)
+    spare = body["id"]
+    status, body = api.call("POST", base + "/address/update/%s" % spare, {"street": "Rua D"}, token=ctx["admin_access"])
+    expect(status, 200, body)
+    if body.get("street") != "Rua D":
+        raise AssertionError("address not updated: %r" % (body,))
+    status, body = api.call("DELETE", base + "/address/%s" % spare, token=ctx["admin_access"])
+    expect(status, 204, body)
+    status, body = api.call("GET", base, token=ctx["admin_access"])
+    expect(status, 200, body)
+    if [a["id"] for a in body["addresses"]] != [ctx["address_id"], ctx["second_address_id"]]:
+        raise AssertionError("unexpected addresses: %r" % (body["addresses"],))
+    return "2 addresses"
+
+
+@step("a worker cannot reach the clients")
+def _(api, ctx):
+    need(ctx, "worker_access", "client_id")
+    for path in ("/api/client", "/api/client/%s" % ctx["client_id"]):
+        status, body = api.call("GET", path, token=ctx["worker_access"])
+        denied(status, body)
+    status, body = api.call("POST", "/api/client/create", {"client": {"name": "x"}}, token=ctx["worker_access"])
+    denied(status, body)
+    return "refused"
+
+
+@step("open a service")
+def _(api, ctx):
+    need(ctx, "admin_access", "client_id", "address_id")
+    status, body = api.call("POST", "/api/service/open",
+                            {"os": ctx["service_os"], "expectedStartDate": "2030-01-15",
+                             "client": {"id": ctx["client_id"], "addressId": ctx["address_id"]}},
                             token=ctx["admin_access"])
     expect(status, 200, body)
-    rows = [row for row in items(body) if row.get("title") == ctx["service_title"]]
-    if not rows:
-        raise AssertionError("search did not return the new service: %r" % (body,))
-    ctx["service_id"] = rows[0]["id"]
-    return "id %s" % ctx["service_id"]
+    for key, value in (("os", ctx["service_os"]), ("expectedStartDate", "2030-01-15"), ("address", TEST_ADDRESS),
+                       ("clientName", ctx["client_name"]), ("clientId", ctx["client_id"]),
+                       ("addressId", ctx["address_id"])):
+        if body.get(key) != value:
+            raise AssertionError("%s not saved: %r" % (key, body.get(key)))
+    if "title" in body or "description" in body:
+        raise AssertionError("title and description should be gone: %r" % (body,))
+    ctx["service_id"] = body["id"]
+    return "opened os %s, id %s" % (ctx["service_os"], body["id"])
+
+
+@step("register a client and an address while opening a service")
+def _(api, ctx):
+    need(ctx, "admin_access", "client_id", "address_id")
+
+    def open_service(client):
+        return api.call("POST", "/api/service/open", {"os": ctx["service_os"] + 1, "client": client},
+                        token=ctx["admin_access"])
+
+    name = "fly_" + ctx["client_name"]
+    status, first = open_service({"create": {"name": name}, "createAddress": TEST_ADDRESS})
+    expect(status, 200, first)
+    if first.get("clientName") != name or first.get("address") != TEST_ADDRESS:
+        raise AssertionError("client not registered: %r" % (first,))
+    status, second = open_service({"id": first["clientId"], "createAddress": {"street": "Rua Nova"}})
+    expect(status, 200, second)
+    status, body = api.call("GET", "/api/client/%s" % first["clientId"], token=ctx["admin_access"])
+    expect(status, 200, body)
+    if len(body["addresses"]) != 2:
+        raise AssertionError("expected 2 addresses, got %r" % (body,))
+
+    for client, code, wanted in (
+            ({"id": first["clientId"], "addressId": ctx["address_id"]}, "ADDRESS_NOT_FOUND", 404),
+            ({"id": 99999999}, "CLIENT_NOT_FOUND", 404),
+            ({"addressId": ctx["address_id"]}, "VALIDATION_FAILED", 400),
+            ({"id": ctx["client_id"], "create": {"name": "x"}}, "VALIDATION_FAILED", 400),
+            ({"create": {"name": ""}}, "VALIDATION_FAILED", 400)):
+        status, body = open_service(client)
+        expect_error(status, body, wanted, code)
+
+    status, body = api.call("DELETE", "/api/client/%s/address/%s" % (first["clientId"], first["addressId"]),
+                            token=ctx["admin_access"])
+    expect_error(status, body, 409, "ADDRESS_IN_USE")
+    status, body = api.call("DELETE", "/api/client/%s" % first["clientId"], token=ctx["admin_access"])
+    expect_error(status, body, 409, "CLIENT_IN_USE")
+    for service in (first, second):
+        status, body = api.call("DELETE", "/api/service/%s" % service["id"], token=ctx["admin_access"])
+        expect(status, 204, body)
+    status, body = api.call("DELETE", "/api/client/%s" % first["clientId"], token=ctx["admin_access"])
+    expect(status, 204, body)
+    return "registered on the fly; in-use client and address are protected"
 
 
 @step("read the service by id")
@@ -476,15 +626,15 @@ def _(api, ctx):
     return "%s row(s)" % len(items(body))
 
 
-@step("combined search: title and closed together")
+@step("combined search: client and closed together")
 def _(api, ctx):
     need(ctx, "admin_access", "service_id")
-    status, body = api.call("GET", "/api/service?closed=false&q=" + ctx["service_title"].upper(),
+    status, body = api.call("GET", "/api/service?closed=false&q=" + ctx["client_name"].upper(),
                             token=ctx["admin_access"])
     expect(status, 200, body)
     if not has_id(body, ctx["service_id"]):
         raise AssertionError("open service missing for q + closed=false: %r" % (body,))
-    status, body = api.call("GET", "/api/service?closed=true&q=" + ctx["service_title"], token=ctx["admin_access"])
+    status, body = api.call("GET", "/api/service?closed=true&q=" + ctx["client_name"], token=ctx["admin_access"])
     expect(status, 200, body)
     if has_id(body, ctx["service_id"]):
         raise AssertionError("open service listed under closed=true")
@@ -505,15 +655,15 @@ def _(api, ctx):
 def _(api, ctx):
     need(ctx, "admin_access", "service_id")
     status, body = api.call("GET", "/api/service?startDate=2000-01-01&endDate=%s&q=%s"
-                            % (ctx["today"], ctx["service_title"]), token=ctx["admin_access"])
+                            % (ctx["today"], ctx["client_name"]), token=ctx["admin_access"])
     expect(status, 200, body)
     if not has_id(body, ctx["service_id"]):
         raise AssertionError("service missing from a 2000..today window")
-    status, body = api.call("GET", "/api/service?all=true&q=" + ctx["service_title"], token=ctx["admin_access"])
+    status, body = api.call("GET", "/api/service?all=true&q=" + ctx["client_name"], token=ctx["admin_access"])
     expect(status, 200, body)
     if not has_id(body, ctx["service_id"]):
         raise AssertionError("service missing with all=true")
-    status, body = api.call("GET", "/api/service?startDate=2000-01-01&endDate=2000-12-31&q=" + ctx["service_title"],
+    status, body = api.call("GET", "/api/service?startDate=2000-01-01&endDate=2000-12-31&q=" + ctx["client_name"],
                             token=ctx["admin_access"])
     expect(status, 200, body)
     if has_id(body, ctx["service_id"]):
@@ -521,33 +671,73 @@ def _(api, ctx):
     return "long windows and all=true work"
 
 
-@step("update a service")
+@step("a service has an expected start and end, with times")
 def _(api, ctx):
     need(ctx, "admin_access", "service_id")
-    status, body = api.call("POST", "/api/service/update/%s" % ctx["service_id"],
-                            {"description": "edited by the test suite", "clientName": "Outro Cliente",
-                             "expectedStartDate": "2030-02-01"}, token=ctx["admin_access"])
-    expect(status, 200, body)
+    keys = ("expectedStartDate", "expectedStartTime", "expectedEndDate", "expectedEndTime")
 
+    def period(row):
+        return tuple(row.get(key) for key in keys)
+
+    def open_service(*values):
+        return api.call("POST", "/api/service/open", dict(zip(keys, values), os=ctx["service_os"] + 2),
+                        token=ctx["admin_access"])
+
+    day, after = "2030-01-15", "2030-01-20"
+    for values in ((None, "08:00:00", None, None), (None, None, day, None), (day, None, None, "18:00:00"),
+                   (after, None, day, None), (day, "08:00:00", day, "08:00:00"), (day, "18:00:00", day, "08:00:00")):
+        status, body = open_service(*values)
+        expect_error(status, body, 400, "INVALID_EXPECTED_PERIOD")
+    status, body = open_service(day, "25:00", None, None)
+    expect_error(status, body, 400, "MALFORMED_BODY")
+
+    for values in ((None,) * 4, (day, None, None, None), (day, None, day, None), (day, "08:00:00", day, None),
+                   (day, "18:00:00", after, "08:00:00")):
+        status, body = open_service(*values)
+        expect(status, 200, body)
+        if period(body) != values:
+            raise AssertionError("expected %r, got %r" % (values, period(body)))
+        status, body = api.call("DELETE", "/api/service/%s" % body["id"], token=ctx["admin_access"])
+        expect(status, 204, body)
+
+    path = "/api/service/update/%s" % ctx["service_id"]
+    status, body = api.call("POST", path, {"expectedStartTime": "08:30:00", "expectedEndDate": "2030-03-01",
+                                           "expectedEndTime": "17:00:00"}, token=ctx["admin_access"])
+    expect(status, 200, body)
+    wanted = (day, "08:30:00", "2030-03-01", "17:00:00")
+    if period(body) != wanted:
+        raise AssertionError("expected %r, got %r" % (wanted, period(body)))
+    status, body = api.call("POST", path, {"expectedStartDate": "2030-03-02"}, token=ctx["admin_access"])
+    expect_error(status, body, 400, "INVALID_EXPECTED_PERIOD")
     status, body = api.call("GET", "/api/service/%s" % ctx["service_id"], token=ctx["admin_access"])
     expect(status, 200, body)
-    if body.get("description") != "edited by the test suite":
-        raise AssertionError("description did not change: %r" % body.get("description"))
-    if body.get("clientName") != "Outro Cliente" or body.get("expectedStartDate") != "2030-02-01":
-        raise AssertionError("client/expected start did not change: %r" % (body,))
-    if body.get("address") != TEST_ADDRESS:
-        raise AssertionError("address should be kept when not sent: %r" % body.get("address"))
+    if period(body) != wanted:
+        raise AssertionError("a refused update changed the service: %r" % (period(body),))
+    return "saved, kept and validated"
 
-    status, body = api.call("POST", "/api/service/update/%s" % ctx["service_id"],
-                            {"address": dict(TEST_ADDRESS, complement="  ")}, token=ctx["admin_access"])
-    expect(status, 200, body)
-    if body.get("address") != dict(TEST_ADDRESS, complement=None):
-        raise AssertionError("address not replaced: %r" % body.get("address"))
 
-    status, body = api.call("GET", "/api/service?all=true&q=outro%20cliente", token=ctx["admin_access"])
+@step("update a service")
+def _(api, ctx):
+    need(ctx, "admin_access", "service_id", "client_id", "second_address_id")
+    path = "/api/service/update/%s" % ctx["service_id"]
+    status, body = api.call("POST", path, {"expectedStartDate": "2030-02-01"}, token=ctx["admin_access"])
     expect(status, 200, body)
-    if not has_id(body, ctx["service_id"]):
-        raise AssertionError("search by client name did not find the service")
+    if body.get("expectedStartDate") != "2030-02-01":
+        raise AssertionError("expected start did not change: %r" % (body,))
+    if body.get("clientId") != ctx["client_id"] or body.get("address") != TEST_ADDRESS:
+        raise AssertionError("client and address should be kept when not sent: %r" % (body,))
+
+    status, body = api.call("POST", path, {"client": {"id": ctx["client_id"]}}, token=ctx["admin_access"])
+    expect(status, 200, body)
+    if body.get("address") is not None:
+        raise AssertionError("address should be cleared: %r" % (body,))
+
+    status, body = api.call("POST", path,
+                            {"client": {"id": ctx["client_id"], "addressId": ctx["second_address_id"]}},
+                            token=ctx["admin_access"])
+    expect(status, 200, body)
+    if body.get("addressId") != ctx["second_address_id"] or body["address"].get("street") != "Rua B":
+        raise AssertionError("address not replaced: %r" % (body,))
 
     status, body = api.call("GET", "/api/service?all=true&expectedStart=2030-02-01&expectedEnd=2030-02-01",
                             token=ctx["admin_access"])
@@ -562,7 +752,7 @@ def _(api, ctx):
     status, body = api.call("GET", "/api/service?all=true&size=50", token=ctx["admin_access"])
     expect(status, 200, body)
     assert_expected_start_order(items(body))
-    return "description, client and expected start updated; searchable by client and expected start"
+    return "client, address and expected start updated"
 
 
 @step("create tasks and get them back")
@@ -648,10 +838,10 @@ def _(api, ctx):
     expect(status, 200, body)
     if body.get("id") != ctx["service_id"]:
         raise AssertionError("expected the service, got %r" % (body,))
-    return "got %s" % body.get("title")
+    return "got %s" % "os %s" % body.get("os")
 
 
-@step("a worker searches their open services by client, title and OS")
+@step("a worker searches their open services by client and OS")
 def _(api, ctx):
     need(ctx, "worker_access", "service_id")
     status, service = api.call("GET", "/api/service/self/%s" % ctx["service_id"], token=ctx["worker_access"])
@@ -660,7 +850,7 @@ def _(api, ctx):
     if not client:
         raise AssertionError("the test service should have a client name by now")
 
-    for q in (client.upper(), service["title"], str(service["os"])):
+    for q in (client.upper(), str(service["os"])):
         status, body = api.call("GET", "/api/service/self?closed=false&q=%s" % urllib.parse.quote(q),
                                 token=ctx["worker_access"])
         expect(status, 200, body)
@@ -680,7 +870,7 @@ def _(api, ctx):
     if not has_id(body, ctx["service_id"]):
         raise AssertionError("expected start range did not find the service")
     assert_expected_start_order(items(body))
-    return "found by client, title, OS and expected start"
+    return "found by client, OS and expected start"
 
 
 @step("no open shift before opening one")
@@ -699,7 +889,7 @@ def _(api, ctx):
                              "description": ctx["shift_description"], "segment": "morning"},
                             token=ctx["worker_access"])
     expect(status, 200, body)
-    if not isinstance(body, dict) or not body.get("id") or body.get("serviceTitle") != ctx["service_title"]:
+    if not isinstance(body, dict) or not body.get("id") or body.get("serviceClientName") != ctx["client_name"]:
         raise AssertionError("expected the opened shift, got %r" % (body,))
     ctx["shift_id"] = body["id"]
     return "opened for %s 08:00, id %s" % (ctx["today"], body["id"])
@@ -787,7 +977,7 @@ def _(api, ctx):
     expect(status, 200, body)
     if body.get("userId") != ctx["worker_id"]:
         raise AssertionError("shift belongs to %r, expected %r" % (body.get("userId"), ctx["worker_id"]))
-    if body.get("userName") != ctx["worker_user"] or body.get("serviceTitle") != ctx["service_title"]:
+    if body.get("userName") != ctx["worker_user"] or body.get("serviceClientName") != ctx["client_name"]:
         raise AssertionError("expected userName and serviceTitle in the shift, got %r" % (body,))
     return "belongs to %s" % body.get("userName")
 
@@ -1299,7 +1489,10 @@ def _(api, ctx):
     status, body = api.call("GET", "/api/service/%s" % ctx["service_id"], token=ctx["admin_access"])
     expect_error(status, body, 404, "SERVICE_NOT_FOUND")
     status, body = api.call("GET", "/api/shift/%s" % ctx["shift_id"], token=ctx["admin_access"])
-    return "service and its shifts gone: " + expect_error(status, body, 404, "SHIFT_NOT_FOUND")
+    expect_error(status, body, 404, "SHIFT_NOT_FOUND")
+    status, body = api.call("DELETE", "/api/client/%s" % ctx["client_id"], token=ctx["admin_access"])
+    expect(status, 204, body)
+    return "service and its shifts gone, then its client"
 
 
 # --------------------------------------------------------------------------
@@ -1314,7 +1507,7 @@ def new_context(user, password):
         "admin_password": password,
         "worker_user": "test_worker_" + suffix,
         "worker_password": "worker_pw_" + suffix,
-        "service_title": "test_service_" + suffix,
+        "client_name": "test_client_" + suffix,
         "service_os": int(suffix[-6:]),
         "shift_description": "opened by the test suite",
         "today": date.today().isoformat(),

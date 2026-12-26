@@ -10,6 +10,8 @@ public enum ErrorCode {
     USER_NOT_FOUND(HttpStatus.NOT_FOUND, "no such user"),
     REQUEST_NOT_FOUND(HttpStatus.NOT_FOUND, "no such completion request"),
     PHOTO_NOT_FOUND(HttpStatus.NOT_FOUND, "this shift has no photo"),
+    CLIENT_NOT_FOUND(HttpStatus.NOT_FOUND, "no such client"),
+    ADDRESS_NOT_FOUND(HttpStatus.NOT_FOUND, "this client has no such address"),
 
     NOT_ASSIGNED(HttpStatus.FORBIDDEN, "this user is not assigned to this service"),
     SHIFT_NOT_OWNED(HttpStatus.FORBIDDEN, "this shift belongs to another user"),
@@ -29,6 +31,9 @@ public enum ErrorCode {
     USER_HAS_OPEN_SHIFT(HttpStatus.CONFLICT, "the user has an open shift on this service"),
     USER_NAME_TAKEN(HttpStatus.CONFLICT, "a user with this exact name is already in the database"),
     EMAIL_TAKEN(HttpStatus.CONFLICT, "a user with this email is already in the database"),
+    DOCUMENT_TAKEN(HttpStatus.CONFLICT, "a client with this document is already in the database"),
+    CLIENT_IN_USE(HttpStatus.CONFLICT, "this client has services"),
+    ADDRESS_IN_USE(HttpStatus.CONFLICT, "this address is used by services"),
     CONFLICT(HttpStatus.CONFLICT, "the change conflicts with existing data"),
 
     NO_TASKS(HttpStatus.BAD_REQUEST, "no tasks provided"),
@@ -39,6 +44,9 @@ public enum ErrorCode {
     REQUIRED_FIELDS(HttpStatus.BAD_REQUEST, "required fields are missing or are empty"),
     ROLE_NOT_FOUND(HttpStatus.BAD_REQUEST, "no such role found"),
     NOTE_TOO_LONG(HttpStatus.BAD_REQUEST, "note longer than 255 characters"),
+    INVALID_EXPECTED_PERIOD(HttpStatus.BAD_REQUEST, "the expected end must come after the expected start, and times need their dates"),
+    INVALID_DOCUMENT(HttpStatus.BAD_REQUEST, "invalid CPF or CNPJ"),
+    ADDRESS_EMPTY(HttpStatus.BAD_REQUEST, "the address is empty"),
     WRONG_PASSWORD(HttpStatus.BAD_REQUEST, "the current password is wrong"),
     PHOTO_EMPTY(HttpStatus.BAD_REQUEST, "empty photo"),
     PHOTO_TOO_LARGE(HttpStatus.BAD_REQUEST, "photo larger than 10 MB"),

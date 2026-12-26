@@ -1,5 +1,7 @@
 package com.lumem.hgest.model.service;
 
+import com.lumem.hgest.model.client.Client;
+import com.lumem.hgest.model.client.ClientAddress;
 import com.lumem.hgest.model.shift.Shift;
 import com.lumem.hgest.model.task.Task;
 import com.lumem.hgest.model.user.StoredUser;
@@ -16,8 +18,6 @@ public class Service {
     @GeneratedValue
     private long id;
     private long os;
-    private String title;
-    private String description;
 
     private LocalDate openDate;
     private LocalTime openTime;
@@ -28,6 +28,11 @@ public class Service {
     private boolean closed;
 
     private LocalDate expectedStartDate;
+    private LocalTime expectedStartTime;
+
+    private LocalDate expectedEndDate;
+    private LocalTime expectedEndTime;
+
     @Embedded
     @AttributeOverrides({
             @AttributeOverride(name = "street", column = @Column(name = "address_street")),
@@ -39,6 +44,14 @@ public class Service {
     private Address address;
 
     private String clientName;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "client_id")
+    private Client client;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "client_address_id")
+    private ClientAddress clientAddress;
 
     @OneToMany(fetch = FetchType.LAZY,mappedBy = "service")
     private Set<Shift> shifts = new LinkedHashSet<>();
@@ -53,13 +66,6 @@ public class Service {
     @OneToMany(mappedBy = "service",fetch = FetchType.LAZY,
             cascade = CascadeType.ALL, orphanRemoval = true)
     private Set<Task> tasks = new LinkedHashSet<>();
-
-    public Service() {
-    }
-
-    public Service(String title) {
-        this.title = title;
-    }
 
     public LocalDate getOpenDate() {
         return openDate;
@@ -109,22 +115,6 @@ public class Service {
         this.os = os;
     }
 
-    public String getTitle() {
-        return title;
-    }
-
-    public void setTitle(String title) {
-        this.title = title;
-    }
-
-    public String getDescription() {
-        return description;
-    }
-
-    public void setDescription(String description) {
-        this.description = description;
-    }
-
     public Set<Shift> getShifts() {
         return shifts;
     }
@@ -149,20 +139,50 @@ public class Service {
         this.expectedStartDate = expectedStartDate;
     }
 
-    public Address getAddress() {
-        return address;
+    public LocalTime getExpectedStartTime() {
+        return expectedStartTime;
     }
 
-    public void setAddress(Address address) {
-        this.address = address;
+    public void setExpectedStartTime(LocalTime expectedStartTime) {
+        this.expectedStartTime = expectedStartTime;
+    }
+
+    public LocalDate getExpectedEndDate() {
+        return expectedEndDate;
+    }
+
+    public void setExpectedEndDate(LocalDate expectedEndDate) {
+        this.expectedEndDate = expectedEndDate;
+    }
+
+    public LocalTime getExpectedEndTime() {
+        return expectedEndTime;
+    }
+
+    public void setExpectedEndTime(LocalTime expectedEndTime) {
+        this.expectedEndTime = expectedEndTime;
+    }
+
+    public Address getAddress() {
+        if (client == null) return address;
+        return clientAddress == null ? null : clientAddress.getAddress();
     }
 
     public String getClientName() {
-        return clientName;
+        return client == null ? clientName : client.getName();
     }
 
-    public void setClientName(String clientName) {
-        this.clientName = clientName;
+    public Client getClient() {
+        return client;
+    }
+
+    public ClientAddress getClientAddress() {
+        return clientAddress;
+    }
+
+    public void setClient(Client client, ClientAddress clientAddress) {
+        this.client = client;
+        this.clientAddress = clientAddress;
     }
 
     public Set<StoredUser> getAssignees() {

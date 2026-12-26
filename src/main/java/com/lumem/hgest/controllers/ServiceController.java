@@ -1,5 +1,9 @@
 package com.lumem.hgest.controllers;
 
+import com.lumem.hgest.model.client.Client;
+import com.lumem.hgest.model.client.ClientAddress;
+import com.lumem.hgest.model.client.ClientRegistry;
+import com.lumem.hgest.model.client.ClientRequest;
 import com.lumem.hgest.model.service.AddressDTO;
 import com.lumem.hgest.model.service.Service;
 import com.lumem.hgest.model.service.ServiceDTO;
@@ -19,7 +23,6 @@ import jakarta.annotation.Nullable;
 import jakarta.transaction.Transactional;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Size;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
@@ -45,26 +48,26 @@ public class ServiceController {
     private final ShiftRepository shiftRepository;
     private final ServiceCompletionRequestRepository completionRequestRepository;
     private final PhotoStorage photoStorage;
+    private final ClientRegistry clientRegistry;
 
-    public ServiceController(ServiceRepository serviceRepository, StoredUserRepository storedUserRepository, ShiftRepository shiftRepository, ServiceCompletionRequestRepository completionRequestRepository, PhotoStorage photoStorage) {
+    public ServiceController(ServiceRepository serviceRepository, StoredUserRepository storedUserRepository, ShiftRepository shiftRepository, ServiceCompletionRequestRepository completionRequestRepository, PhotoStorage photoStorage, ClientRegistry clientRegistry) {
         this.serviceRepository = serviceRepository;
         this.storedUserRepository = storedUserRepository;
         this.shiftRepository = shiftRepository;
         this.completionRequestRepository = completionRequestRepository;
         this.photoStorage = photoStorage;
+        this.clientRegistry = clientRegistry;
     }
 
     @PostMapping("/open")
     public ServiceDTO openService(@Valid @RequestBody OpenServiceRequest request){
-        Service service = new Service(request.title());
+        Service service = new Service();
         service.setOpenDate(LocalDate.now());
         service.setOpenTime(LocalTime.now());
-        service.setDescription(request.description());
         service.setClosed(false);
         service.setOs(request.os);
-        service.setExpectedStartDate(request.expectedStartDate());
-        service.setAddress(request.address() == null ? null : request.address().toAddress());
-        service.setClientName(blankToNull(request.clientName()));
+        applyExpectedPeriod(service, request.expectedStartDate(), request.expectedStartTime(), request.expectedEndDate(), request.expectedEndTime());
+        applyClient(service, request.client());
 
         return new ServiceDTO(serviceRepository.save(service));
     }
@@ -109,23 +112,11 @@ public class ServiceController {
 
         Service service = find(id);
 
-        if (request.title() != null && !request.title().isEmpty())
-            service.setTitle(request.title());
-
-        if (request.description() != null && !request.description.isEmpty())
-            service.setDescription(request.description());
-
         if (request.os() != null)
             service.setOs(request.os());
 
-        if (request.expectedStartDate() != null)
-            service.setExpectedStartDate(request.expectedStartDate());
-
-        if (request.address() != null)
-            service.setAddress(request.address().toAddress());
-
-        if (request.clientName() != null && !request.clientName().isBlank())
-            service.setClientName(request.clientName().trim());
+        applyExpectedPeriod(service, request.expectedStartDate(), request.expectedStartTime(), request.expectedEndDate(), request.expectedEndTime());
+        applyClient(service, request.client());
 
         return new ServiceDTO(serviceRepository.save(service));
     }
@@ -246,28 +237,92 @@ public class ServiceController {
         return found;
     }
 
-    private static String blankToNull(String s){
-        return s == null || s.isBlank() ? null : s.trim();
+    private static void applyExpectedPeriod(
+            Service service,
+            @Nullable LocalDate startDate,
+            @Nullable LocalTime startTime,
+            @Nullable LocalDate endDate,
+            @Nullable LocalTime endTime
+    ){
+
+        if (startDate != null) service.setExpectedStartDate(startDate);
+        if (startTime != null) service.setExpectedStartTime(startTime);
+        if (endDate != null) service.setExpectedEndDate(endDate);
+        if (endTime != null) service.setExpectedEndTime(endTime);
+
+        if (!hasValidExpectedPeriod(service))
+            throw new ApiException(ErrorCode.INVALID_EXPECTED_PERIOD);
     }
 
+    private static boolean hasValidExpectedPeriod(Service service){
+
+        LocalDate startDate = service.getExpectedStartDate();
+        LocalTime startTime = service.getExpectedStartTime();
+        LocalDate endDate = service.getExpectedEndDate();
+        LocalTime endTime = service.getExpectedEndTime();
+
+        if (startDate == null)
+            return startTime == null && endDate == null && endTime == null;
+
+        if (endDate == null)
+            return endTime == null;
+
+        if (startDate.equals(endDate) && startTime != null && endTime != null)
+            return endTime.isAfter(startTime);
+
+        return !endDate.isBefore(startDate);
+    }
+
+    private void applyClient(Service service, @Nullable ServiceClientRequest request){
+
+        if (request == null)
+            return;
+
+        if ((request.id() == null) == (request.create() == null))
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, "send either client.id or client.create");
+
+        if (request.addressId() != null && request.createAddress() != null)
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, "send either client.addressId or client.createAddress");
+
+        Client client = request.id() != null
+                ? clientRegistry.find(request.id())
+                : clientRegistry.create(request.create());
+
+        ClientAddress address = null;
+
+        if (request.addressId() != null)
+            address = clientRegistry.findAddress(client, request.addressId());
+        else if (request.createAddress() != null)
+            address = clientRegistry.addAddress(client, request.createAddress());
+
+        service.setClient(client, address);
+    }
+
+    public record ServiceClientRequest(
+            @Nullable Long id,
+            @Nullable @Valid ClientRequest create,
+            @Nullable Long addressId,
+            @Nullable @Valid AddressDTO createAddress
+    ) {}
+
     public record OpenServiceRequest(
-            @NotNull String title,
-            String description,
             @NotNull Long os,
             @Nullable LocalDate expectedStartDate,
-            @Nullable @Valid AddressDTO address,
-            @Nullable @Size(max = 255) String clientName
+            @Nullable LocalTime expectedStartTime,
+            @Nullable LocalDate expectedEndDate,
+            @Nullable LocalTime expectedEndTime,
+            @Nullable @Valid ServiceClientRequest client
     ) {}
 
     public record AssignUsersRequest(@NotNull List<Long> userIds) {}
 
     public record UpdateServiceRequest(
-            @Nullable String title,
-            @Nullable String description,
             @Nullable Long os,
             @Nullable LocalDate expectedStartDate,
-            @Nullable @Valid AddressDTO address,
-            @Nullable @Size(max = 255) String clientName
+            @Nullable LocalTime expectedStartTime,
+            @Nullable LocalDate expectedEndDate,
+            @Nullable LocalTime expectedEndTime,
+            @Nullable @Valid ServiceClientRequest client
     ) {}
 
 }
