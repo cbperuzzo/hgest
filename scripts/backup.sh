@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 
-ENV_FILE="${ENV_FILE:-.env.prod}"
+ENV_FILE="${ENV_FILE:-.env}"
 KEEP_DAYS="${KEEP_DAYS:-14}"
 KEEP_REMOTE_DAYS="${KEEP_REMOTE_DAYS:-60}"
 

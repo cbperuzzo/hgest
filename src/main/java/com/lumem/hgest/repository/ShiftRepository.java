@@ -1,9 +1,8 @@
 package com.lumem.hgest.repository;
 
 import com.lumem.hgest.model.shift.Shift;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -11,7 +10,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
-public interface ShiftRepository extends JpaRepository<Shift, Long> {
+public interface ShiftRepository extends JpaRepository<Shift, Long>, JpaSpecificationExecutor<Shift> {
 
     @Query("""
        SELECT CASE WHEN COUNT(s) = 0 THEN true ELSE false END
@@ -20,10 +19,6 @@ public interface ShiftRepository extends JpaRepository<Shift, Long> {
          AND s.closed = false
        """)
     boolean hasNoOpenShifts(@Param("userId") Long userId);
-
-    Page<Shift> findByStoredUserId(long storedUserId, Pageable pageable);
-
-    Page<Shift> findByStoredUserIdAndClosed(long storedUserId, boolean closed, Pageable pageable);
 
     Optional<Shift> findFirstByStoredUserIdAndClosedFalseOrderByIdDesc(long storedUserId);
 
@@ -38,22 +33,6 @@ public interface ShiftRepository extends JpaRepository<Shift, Long> {
             @Param("start") LocalDate start,
             @Param("end") LocalDate end
     );
-
-    Page<Shift> findByServiceIdAndOpenDateBetween(
-            Long serviceId,
-            LocalDate start,
-            LocalDate end,
-            Pageable pageable
-    );
-
-    Page<Shift> findByStoredUserIdAndOpenDateBetween(
-            Long userId,
-            LocalDate start,
-            LocalDate end,
-            Pageable pageable
-    );
-
-    List<Shift> findByServiceIdAndClosedFalseOrderByIdAsc(long serviceId);
 
     boolean existsByStoredUserIdAndServiceIdAndClosedFalse(long userId, long serviceId);
 

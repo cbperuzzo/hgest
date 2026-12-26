@@ -1,26 +1,23 @@
 package com.lumem.hgest.controllers;
 
 import com.lumem.hgest.model.role.RoleEnum;
-import com.lumem.hgest.model.service.Service;
 import com.lumem.hgest.model.service.ServiceDTO;
+import com.lumem.hgest.model.service.ServiceFilter;
 import com.lumem.hgest.repository.ServiceRepository;
 import com.lumem.hgest.repository.StoredUserRepository;
+import com.lumem.hgest.repository.spec.ServiceSpecifications;
 import com.lumem.hgest.security.SecurityUser;
 import com.lumem.hgest.web.error.ApiException;
 import com.lumem.hgest.web.error.ErrorCode;
 import jakarta.transaction.Transactional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.time.LocalDate;
 
 @RestController
 @RequestMapping("api/service/self")
@@ -35,29 +32,16 @@ public class SelfServiceController {
         this.storedUserRepository = storedUserRepository;
     }
 
-    @GetMapping("/available")
-    public Page<ServiceDTO> getAvailable(
-            @AuthenticationPrincipal SecurityUser caller,
-            @RequestParam(required = false) String q,
-            @RequestParam(required = false) LocalDate expectedStart,
-            @RequestParam(required = false) LocalDate expectedEnd,
-            @PageableDefault(size = 20) Pageable pageable
-    ){
-
-        Page<Service> services = serviceRepository.findAll(
-                ServiceRepository.availableTo(caller.getId(), q, expectedStart, expectedEnd), pageable);
-
-        return services.map(ServiceDTO::new);
-    }
-
-    @GetMapping("/finished")
-    public Page<ServiceDTO> getFinished(
-            @AuthenticationPrincipal SecurityUser caller,
-            @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable
+    @GetMapping("")
+    public Page<ServiceDTO> list(
+            ServiceFilter filter,
+            @PageableDefault(size = 20) Pageable pageable,
+            @AuthenticationPrincipal SecurityUser caller
     ){
 
         return serviceRepository
-                .findByClosedTrueAndAssigneesId(caller.getId(), pageable)
+                .findAll(ServiceSpecifications.assignedTo(caller.getId())
+                        .and(ServiceSpecifications.matching(filter)), pageable)
                 .map(ServiceDTO::new);
     }
 

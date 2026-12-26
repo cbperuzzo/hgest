@@ -3,14 +3,17 @@ package com.lumem.hgest.controllers;
 import com.lumem.hgest.model.service.Service;
 import com.lumem.hgest.model.task.Task;
 import com.lumem.hgest.model.task.TaskDTO;
+import com.lumem.hgest.model.task.TaskFilter;
 import com.lumem.hgest.repository.ServiceRepository;
 import com.lumem.hgest.repository.TaskRepository;
+import com.lumem.hgest.repository.spec.TaskSpecifications;
 import com.lumem.hgest.web.error.ApiException;
 import com.lumem.hgest.web.error.ErrorCode;
 import jakarta.annotation.Nullable;
 import jakarta.transaction.Transactional;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -72,20 +75,16 @@ public class TaskController {
         return taskRepository.saveAll(toCreate).stream().map(TaskDTO::new).toList();
     }
 
-    @GetMapping("/service/{serviceId}")
-    public List<TaskDTO> getByService(
-            @PathVariable("serviceId") long serviceId,
-            @RequestParam(required = false) Boolean done
-    ){
+    @GetMapping("")
+    public List<TaskDTO> list(@Valid TaskFilter filter){
 
-        if (!serviceRepository.existsById(serviceId))
+        if (!serviceRepository.existsById(filter.serviceId()))
             throw new ApiException(ErrorCode.SERVICE_NOT_FOUND);
 
-        List<Task> tasks = done == null
-                ? taskRepository.findByServiceId(serviceId)
-                : taskRepository.findByServiceIdAndDone(serviceId, done);
-
-        return tasks.stream().map(TaskDTO::new).toList();
+        return taskRepository.findAll(TaskSpecifications.matching(filter), Sort.by("id"))
+                .stream()
+                .map(TaskDTO::new)
+                .toList();
     }
 
     @PostMapping("/update/{id}")

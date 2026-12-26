@@ -5,12 +5,14 @@ import com.lumem.hgest.model.completion.ServiceCompletionRequest;
 import com.lumem.hgest.model.service.Service;
 import com.lumem.hgest.model.shift.Shift;
 import com.lumem.hgest.model.shift.ShiftDescription;
+import com.lumem.hgest.model.shift.ShiftFilter;
 import com.lumem.hgest.model.user.StoredUser;
 import com.lumem.hgest.security.SecurityUser;
 import com.lumem.hgest.repository.ServiceRepository;
 import com.lumem.hgest.repository.ShiftRepository;
 import com.lumem.hgest.repository.StoredUserRepository;
 import com.lumem.hgest.repository.ServiceCompletionRequestRepository;
+import com.lumem.hgest.repository.spec.ShiftSpecifications;
 import com.lumem.hgest.storage.PhotoStorage;
 import com.lumem.hgest.web.error.ApiException;
 import com.lumem.hgest.web.error.ErrorCode;
@@ -36,7 +38,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -116,17 +117,6 @@ public class SelfShiftController {
         if (shift.isClosed())
             throw new ApiException(ErrorCode.SHIFT_CLOSED);
 
-        if (Boolean.TRUE.equals(request.requestServiceDone())){
-            long serviceId = shift.getService().getId();
-
-            if (shift.getService().isClosed())
-                throw new ApiException(ErrorCode.SERVICE_CLOSED);
-
-            if (completionRequestRepository.existsByShiftServiceIdAndStatusIn(
-                    serviceId, List.of(CompletionStatus.UNDER_ANALYSIS, CompletionStatus.ACCEPTED)))
-                throw new ApiException(ErrorCode.COMPLETION_ALREADY_REQUESTED);
-        }
-
         shift.setClosed(true);
 
         shift.setCloseDate(request.date());
@@ -151,7 +141,7 @@ public class SelfShiftController {
 
         shiftRepository.save(shift);
 
-        if (Boolean.TRUE.equals(request.requestServiceDone())){
+        if (Boolean.TRUE.equals(request.requestServiceDone()) && canRequestCompletion(shift.getService())){
             ServiceCompletionRequest completionRequest = new ServiceCompletionRequest();
             completionRequest.setShift(shift);
             completionRequest.setStatus(CompletionStatus.UNDER_ANALYSIS);
@@ -161,6 +151,11 @@ public class SelfShiftController {
         }
 
         return ResponseEntity.ok().build();
+    }
+
+    private boolean canRequestCompletion(Service service){
+        return !service.isClosed()
+                && !completionRequestRepository.existsByShiftServiceIdAndStatus(service.getId(), CompletionStatus.UNDER_ANALYSIS);
     }
 
     @GetMapping("/open")
@@ -174,21 +169,12 @@ public class SelfShiftController {
     }
 
     @GetMapping("")
-    public Page<ShiftDescription> getShifts(@PageableDefault(size = 5) Pageable pageable, @RequestParam(required = false) Boolean closed, @AuthenticationPrincipal SecurityUser caller){
+    public Page<ShiftDescription> list(ShiftFilter filter, @PageableDefault(size = 5) Pageable pageable, @AuthenticationPrincipal SecurityUser caller){
 
-        long id = caller.getId();
-
-        Page<Shift> shifts;
-
-        if (closed == null){
-            shifts = shiftRepository.findByStoredUserId(id,pageable);
-        }
-        else {
-            shifts = shiftRepository.findByStoredUserIdAndClosed(id,closed,pageable);
-        }
-
-        return shifts.map(ShiftDescription::new);
-
+        return shiftRepository
+                .findAll(ShiftSpecifications.ownedBy(caller.getId())
+                        .and(ShiftSpecifications.matching(filter)), pageable)
+                .map(ShiftDescription::new);
     }
 
     @GetMapping("/total")

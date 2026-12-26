@@ -3,9 +3,11 @@ package com.lumem.hgest.controllers;
 import com.lumem.hgest.model.role.RoleEnum;
 import com.lumem.hgest.model.user.StoredUser;
 import com.lumem.hgest.model.user.UserDTO;
+import com.lumem.hgest.model.user.UserFilter;
 import com.lumem.hgest.repository.RefreshTokenRepository;
 import com.lumem.hgest.repository.ServiceRepository;
 import com.lumem.hgest.repository.StoredUserRepository;
+import com.lumem.hgest.repository.spec.UserSpecifications;
 import com.lumem.hgest.security.SecurityUser;
 import com.lumem.hgest.web.error.ApiException;
 import com.lumem.hgest.web.error.ErrorCode;
@@ -23,7 +25,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
-import java.util.List;
 
 @RestController
 @RequestMapping("api/user")
@@ -141,21 +142,15 @@ public class UserController {
         return new UserDTO(storedUserRepository.save(target));
     }
 
-    @GetMapping
-    public Page<UserDTO> search(
-            @RequestParam(required = false) String name,
-            Pageable pageable){
+    @GetMapping("")
+    public Page<UserDTO> list(UserFilter filter, Pageable pageable){
 
-        Page<StoredUser> page;
+        if (filter.serviceId() != null && !serviceRepository.existsById(filter.serviceId()))
+            throw new ApiException(ErrorCode.SERVICE_NOT_FOUND);
 
-        if (name == null || name.isBlank()) {
-            page = storedUserRepository.findAll(pageable);
-        } else {
-            page = storedUserRepository
-                    .findByUserNameContainingIgnoreCase(name, pageable);
-        }
-
-        return page.map(UserDTO::new);
+        return storedUserRepository
+                .findAll(UserSpecifications.matching(filter), pageable)
+                .map(UserDTO::new);
     }
 
     @GetMapping("/{id:\\d+}")
@@ -164,18 +159,6 @@ public class UserController {
         return storedUserRepository.findById(id)
                 .map(UserDTO::new)
                 .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND));
-    }
-
-    @GetMapping("/service/{serviceId}")
-    public List<UserDTO> getByService(@PathVariable("serviceId") long serviceId){
-
-        if (!serviceRepository.existsById(serviceId))
-            throw new ApiException(ErrorCode.SERVICE_NOT_FOUND);
-
-        return storedUserRepository.findByAssignedServicesId(serviceId)
-                .stream()
-                .map(UserDTO::new)
-                .toList();
     }
 
     private StoredUser controlled(Long id, RoleEnum actorRole){

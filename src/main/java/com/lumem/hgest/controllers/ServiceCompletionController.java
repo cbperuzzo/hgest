@@ -1,11 +1,13 @@
 package com.lumem.hgest.controllers;
 
+import com.lumem.hgest.model.completion.CompletionFilter;
 import com.lumem.hgest.model.completion.CompletionStatus;
 import com.lumem.hgest.model.completion.ServiceCompletionRequest;
 import com.lumem.hgest.model.completion.ServiceCompletionRequestDTO;
 import com.lumem.hgest.model.service.Service;
 import com.lumem.hgest.repository.ServiceCompletionRequestRepository;
 import com.lumem.hgest.repository.StoredUserRepository;
+import com.lumem.hgest.repository.spec.CompletionSpecifications;
 import com.lumem.hgest.security.SecurityUser;
 import com.lumem.hgest.web.error.ApiException;
 import com.lumem.hgest.web.error.ErrorCode;
@@ -39,23 +41,13 @@ public class ServiceCompletionController {
 
     @GetMapping("")
     public Page<ServiceCompletionRequestDTO> list(
-            @RequestParam(required = false) CompletionStatus status,
-            @RequestParam(required = false) Long serviceId,
+            CompletionFilter filter,
             @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable
     ){
 
-        Page<ServiceCompletionRequest> requests;
-
-        if (serviceId != null && status != null)
-            requests = completionRequestRepository.findByShiftServiceIdAndStatus(serviceId, status, pageable);
-        else if (serviceId != null)
-            requests = completionRequestRepository.findByShiftServiceId(serviceId, pageable);
-        else if (status != null)
-            requests = completionRequestRepository.findByStatus(status, pageable);
-        else
-            requests = completionRequestRepository.findAll(pageable);
-
-        return requests.map(ServiceCompletionRequestDTO::new);
+        return completionRequestRepository
+                .findAll(CompletionSpecifications.matching(filter), pageable)
+                .map(ServiceCompletionRequestDTO::new);
     }
 
     @GetMapping("/{id}")

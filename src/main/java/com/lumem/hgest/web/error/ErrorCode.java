@@ -21,7 +21,6 @@ public enum ErrorCode {
     SERVICE_CLOSED(HttpStatus.CONFLICT, "the service is closed"),
     SERVICE_NOT_CLOSED(HttpStatus.CONFLICT, "the service is not closed"),
     SHIFT_CLOSED(HttpStatus.CONFLICT, "the shift is already closed"),
-    COMPLETION_ALREADY_REQUESTED(HttpStatus.CONFLICT, "service completion already requested"),
     ALREADY_REVIEWED(HttpStatus.CONFLICT, "this request was already reviewed"),
     NO_OPEN_SHIFT(HttpStatus.CONFLICT, "no open shift"),
     OPEN_SHIFT_ON_OTHER_SERVICE(HttpStatus.CONFLICT, "the open shift of this user is on another service"),

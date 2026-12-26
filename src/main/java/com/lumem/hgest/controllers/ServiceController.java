@@ -3,12 +3,14 @@ package com.lumem.hgest.controllers;
 import com.lumem.hgest.model.service.AddressDTO;
 import com.lumem.hgest.model.service.Service;
 import com.lumem.hgest.model.service.ServiceDTO;
+import com.lumem.hgest.model.service.ServiceFilter;
 import com.lumem.hgest.model.shift.Shift;
 import com.lumem.hgest.model.user.StoredUser;
 import com.lumem.hgest.repository.ServiceCompletionRequestRepository;
 import com.lumem.hgest.repository.ServiceRepository;
 import com.lumem.hgest.repository.ShiftRepository;
 import com.lumem.hgest.repository.StoredUserRepository;
+import com.lumem.hgest.repository.spec.ServiceSpecifications;
 import com.lumem.hgest.storage.PhotoStorage;
 import com.lumem.hgest.web.AfterCommit;
 import com.lumem.hgest.web.error.ApiException;
@@ -151,52 +153,18 @@ public class ServiceController {
         return ResponseEntity.noContent().build();
     }
 
-    @GetMapping("/search")
-    public Page<ServiceDTO> getByTitle(
-            @RequestParam String title,
-            @PageableDefault(size = 5) Pageable pageable
-    ){
-
-        return serviceRepository
-                .findByTitleContainingIgnoreCase(title, pageable)
-                .map(ServiceDTO::new);
-    }
-
     @GetMapping("/{id:\\d+}")
     public ServiceDTO getById(@PathVariable Long id){
 
         return new ServiceDTO(find(id));
     }
 
-    @GetMapping("/by-os")
-    public Page<ServiceDTO> getByOs(
-            @RequestParam long os,
-            @PageableDefault(size = 5) Pageable pageable
-    ){
-
-        return serviceRepository
-                .findByOs(os, pageable)
-                .map(ServiceDTO::new);
-    }
-
     @GetMapping("")
-    public Page<ServiceDTO> getAll(
-            @RequestParam(required = false) String q,
-            @RequestParam(required = false) Boolean closed,
-            @RequestParam(required = false) LocalDate startDate,
-            @RequestParam(required = false) LocalDate endDate,
-            @RequestParam(required = false) LocalDate expectedStart,
-            @RequestParam(required = false) LocalDate expectedEnd,
-            @RequestParam(defaultValue = "false") boolean all,
-            @PageableDefault(size = 5) Pageable pageable
-    ){
-        if (!all && startDate == null && endDate == null){
-            startDate = LocalDate.now().minusMonths(1);
-            endDate = LocalDate.now();
-        }
+    public Page<ServiceDTO> list(ServiceFilter filter, @PageableDefault(size = 5) Pageable pageable){
 
         return serviceRepository
-                .findAll(ServiceRepository.filters(q, closed, startDate, endDate, expectedStart, expectedEnd), pageable)
+                .findAll(ServiceSpecifications.matching(filter)
+                        .and(ServiceSpecifications.lastMonthByDefault(filter)), pageable)
                 .map(ServiceDTO::new);
     }
 

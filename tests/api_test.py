@@ -22,7 +22,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date
+from datetime import date, timedelta
 
 DEFAULT_BASE = "http://localhost:8080"
 DEFAULT_USER = "admin"
@@ -213,6 +213,7 @@ def _(api, ctx):
     if body.get("userName") != ctx["admin_user"]:
         raise AssertionError("expected %r, got %r" % (ctx["admin_user"], body.get("userName")))
     ctx["admin_role"] = body.get("role")
+    ctx["admin_id"] = body.get("id")
     return "%s, role %s" % (body.get("userName"), body.get("role"))
 
 
@@ -435,7 +436,7 @@ def _(api, ctx):
 @step("find the service by title")
 def _(api, ctx):
     need(ctx, "admin_access")
-    status, body = api.call("GET", "/api/service/search?title=" + ctx["service_title"],
+    status, body = api.call("GET", "/api/service?all=true&q=" + ctx["service_title"],
                             token=ctx["admin_access"])
     expect(status, 200, body)
     rows = [row for row in items(body) if row.get("title") == ctx["service_title"]]
@@ -458,10 +459,10 @@ def _(api, ctx):
 @step("filter services by os")
 def _(api, ctx):
     need(ctx, "admin_access", "service_id")
-    status, body = api.call("GET", "/api/service/by-os?os=%s" % ctx["service_os"], token=ctx["admin_access"])
+    status, body = api.call("GET", "/api/service?all=true&os=%s" % ctx["service_os"], token=ctx["admin_access"])
     expect(status, 200, body)
     if not any(row.get("id") == ctx["service_id"] for row in items(body)):
-        raise AssertionError("service not in the by-os results")
+        raise AssertionError("service not found by its exact os")
     return "found it"
 
 
@@ -603,7 +604,7 @@ def _(api, ctx):
     need(ctx, "admin_access", "spare_task_id", "service_id")
     status, body = api.call("DELETE", "/api/task/%s" % ctx["spare_task_id"], token=ctx["admin_access"])
     expect(status, 204, body)
-    status, body = api.call("GET", "/api/task/service/%s" % ctx["service_id"], token=ctx["admin_access"])
+    status, body = api.call("GET", "/api/task?serviceId=%s" % ctx["service_id"], token=ctx["admin_access"])
     expect(status, 200, body)
     if has_id(body, ctx["spare_task_id"]):
         raise AssertionError("the deleted task is still listed")
@@ -633,7 +634,7 @@ def _(api, ctx):
     status, body = api.call("POST", "/api/service/assign/%s" % ctx["service_id"],
                             {"userIds": [ctx["worker_id"]]}, token=ctx["admin_access"])
     expect(status, 200, body)
-    status, body = api.call("GET", "/api/user/service/%s" % ctx["service_id"], token=ctx["admin_access"])
+    status, body = api.call("GET", "/api/user?serviceId=%s" % ctx["service_id"], token=ctx["admin_access"])
     expect(status, 200, body)
     if not has_id(body, ctx["worker_id"]):
         raise AssertionError("worker not among the assignees")
@@ -660,20 +661,20 @@ def _(api, ctx):
         raise AssertionError("the test service should have a client name by now")
 
     for q in (client.upper(), service["title"], str(service["os"])):
-        status, body = api.call("GET", "/api/service/self/available?q=%s" % urllib.parse.quote(q),
+        status, body = api.call("GET", "/api/service/self?closed=false&q=%s" % urllib.parse.quote(q),
                                 token=ctx["worker_access"])
         expect(status, 200, body)
         if not has_id(body, ctx["service_id"]):
             raise AssertionError("search %r did not find the service" % q)
 
-    status, body = api.call("GET", "/api/service/self/available?q=%s" % urllib.parse.quote("no such client %_"),
+    status, body = api.call("GET", "/api/service/self?closed=false&q=%s" % urllib.parse.quote("no such client %_"),
                             token=ctx["worker_access"])
     expect(status, 200, body)
     if has_id(body, ctx["service_id"]):
         raise AssertionError("a search that matches nothing still listed the service")
 
     expected = service.get("expectedStartDate")
-    status, body = api.call("GET", "/api/service/self/available?expectedStart=%s&expectedEnd=%s" % (expected, expected),
+    status, body = api.call("GET", "/api/service/self?closed=false&expectedStart=%s&expectedEnd=%s" % (expected, expected),
                             token=ctx["worker_access"])
     expect(status, 200, body)
     if not has_id(body, ctx["service_id"]):
@@ -740,7 +741,7 @@ def _(api, ctx):
 @step("the service lists who is working on it now")
 def _(api, ctx):
     need(ctx, "admin_access", "service_id", "shift_id")
-    status, body = api.call("GET", "/api/shift/service/%s/open" % ctx["service_id"], token=ctx["admin_access"])
+    status, body = api.call("GET", "/api/shift?serviceId=%s&closed=false&all=true" % ctx["service_id"], token=ctx["admin_access"])
     expect(status, 200, body)
     rows = [row for row in items(body) if row.get("id") == ctx["shift_id"]]
     if not rows or rows[0].get("userName") != ctx["worker_user"]:
@@ -761,7 +762,7 @@ def _(api, ctx):
     need(ctx, "worker_access", "task_id", "shift_id", "service_id")
     status, body = api.call("POST", "/api/task/self/%s/done" % ctx["task_id"], token=ctx["worker_access"])
     expect(status, 200, body)
-    status, body = api.call("GET", "/api/task/self/service/%s" % ctx["service_id"], token=ctx["worker_access"])
+    status, body = api.call("GET", "/api/task/self?serviceId=%s" % ctx["service_id"], token=ctx["worker_access"])
     expect(status, 200, body)
     task = next((t for t in items(body) if t.get("id") == ctx["task_id"]), None)
     if not task or not task.get("done") or task.get("completionShiftId") != ctx["shift_id"]:
@@ -930,7 +931,7 @@ def _(api, ctx):
     expect(status, 204, body)
     status, body = api.call("GET", "/api/shift/%s" % ctx["forgotten_shift_id"], token=ctx["admin_access"])
     expect_error(status, body, 404, "SHIFT_NOT_FOUND")
-    status, body = api.call("GET", "/api/task/service/%s" % ctx["service_id"], token=ctx["admin_access"])
+    status, body = api.call("GET", "/api/task?serviceId=%s" % ctx["service_id"], token=ctx["admin_access"])
     expect(status, 200, body)
     task = next((t for t in items(body) if t.get("id") == ctx["task_id"]), None)
     if not task or task.get("done") or task.get("completionShiftId") is not None:
@@ -938,10 +939,91 @@ def _(api, ctx):
     return "shift gone, task not done"
 
 
+@step("a worker's own lists cannot be widened by filters")
+def _(api, ctx):
+    need(ctx, "worker_access", "admin_access", "admin_id", "worker_id", "service_id", "shift_id")
+    status, body = api.call("GET", "/api/shift/self?userId=%s" % ctx["admin_id"], token=ctx["worker_access"])
+    expect(status, 200, body)
+    if items(body):
+        raise AssertionError("a worker listed another user's shifts: %r" % (body,))
+    status, body = api.call("GET", "/api/shift/self?all=true&size=100", token=ctx["worker_access"])
+    expect(status, 200, body)
+    if any(row.get("userId") != ctx["worker_id"] for row in items(body)):
+        raise AssertionError("a worker listed someone else's shift: %r" % (body,))
+    status, body = api.call("GET", "/api/service/self?closed=true", token=ctx["worker_access"])
+    expect(status, 200, body)
+    if has_id(body, ctx["service_id"]):
+        raise AssertionError("open service listed as finished")
+    return "scoped to the caller"
+
+
+@step("a worker is refused every manager list")
+def _(api, ctx):
+    need(ctx, "worker_access", "service_id")
+    for path in ("/api/service", "/api/shift", "/api/user", "/api/service/completion",
+                 "/api/task?serviceId=%s" % ctx["service_id"]):
+        status, body = api.call("GET", path, token=ctx["worker_access"])
+        denied(status, body)
+    return "all refused"
+
+
+@step("shift filters: last month by default, all=true lifts it")
+def _(api, ctx):
+    need(ctx, "admin_access", "service_id", "shift_id")
+    status, shift = api.call("GET", "/api/shift/%s" % ctx["shift_id"], token=ctx["admin_access"])
+    expect(status, 200, shift)
+    base = "/api/shift?serviceId=%s" % ctx["service_id"]
+
+    def listed(query):
+        status, body = api.call("GET", base + query, token=ctx["admin_access"])
+        expect(status, 200, body)
+        return has_id(body, ctx["shift_id"])
+
+    if listed("&start=2000-01-01&end=2000-12-31"):
+        raise AssertionError("shift listed outside its range")
+    old = (date.today() - timedelta(days=90)).isoformat()
+    path = "/api/shift/update/%s" % ctx["shift_id"]
+    status, body = api.call("POST", path, {"openDate": old}, token=ctx["admin_access"])
+    expect(status, 200, body)
+    try:
+        if listed(""):
+            raise AssertionError("a 90 day old shift is listed by default")
+        if not listed("&all=true"):
+            raise AssertionError("all=true did not list the old shift")
+        if not listed("&start=" + old):
+            raise AssertionError("an explicit start did not list the old shift")
+        if not listed("&end=" + old):
+            raise AssertionError("an explicit end did not list the month before it")
+        status, body = api.call("GET", "/api/shift/self", token=ctx["worker_access"])
+        expect(status, 200, body)
+        if not has_id(body, ctx["shift_id"]):
+            raise AssertionError("the default window should not apply to a worker's own shifts")
+    finally:
+        status, body = api.call("POST", path, {"openDate": shift["openDate"]}, token=ctx["admin_access"])
+    expect(status, 200, body)
+    return "default window, all=true and explicit dates work"
+
+
+@step("invalid filters and unknown services are refused")
+def _(api, ctx):
+    need(ctx, "admin_access")
+    for path in ("/api/service?closed=abc", "/api/shift?start=nope", "/api/user?serviceId=x",
+                 "/api/service/completion?status=NOPE", "/api/task?serviceId=x"):
+        status, body = api.call("GET", path, token=ctx["admin_access"])
+        expect_error(status, body, 400, "BAD_PARAMETER")
+    status, body = api.call("GET", "/api/task", token=ctx["admin_access"])
+    expect_error(status, body, 400, "VALIDATION_FAILED")
+    for path in ("/api/task?serviceId=99999999", "/api/user?serviceId=99999999",
+                 "/api/shift?serviceId=99999999&closed=false"):
+        status, body = api.call("GET", path, token=ctx["admin_access"])
+        expect_error(status, body, 404, "SERVICE_NOT_FOUND")
+    return "400 and 404 as expected"
+
+
 @step("an admin can list shifts by user")
 def _(api, ctx):
     need(ctx, "admin_access", "worker_id", "shift_id")
-    status, body = api.call("GET", "/api/shift/user/%s" % ctx["worker_id"], token=ctx["admin_access"])
+    status, body = api.call("GET", "/api/shift?userId=%s" % ctx["worker_id"], token=ctx["admin_access"])
     expect(status, 200, body)
     if not any(row.get("id") == ctx["shift_id"] for row in items(body)):
         raise AssertionError("shift missing from the per-user list")
@@ -961,7 +1043,7 @@ def _(api, ctx):
 @step("an admin can list shifts by service")
 def _(api, ctx):
     need(ctx, "admin_access", "service_id", "shift_id")
-    status, body = api.call("GET", "/api/shift/service/%s" % ctx["service_id"], token=ctx["admin_access"])
+    status, body = api.call("GET", "/api/shift?serviceId=%s" % ctx["service_id"], token=ctx["admin_access"])
     expect(status, 200, body)
     if not any(row.get("id") == ctx["shift_id"] for row in items(body)):
         raise AssertionError("shift missing from the per-service list")
@@ -1105,6 +1187,63 @@ def _(api, ctx):
         raise AssertionError("expected an active user, got %r" % (body,))
     ctx["worker_access"], ctx["worker_refresh"] = login(api, ctx["worker_user"], ctx["worker_password"])
     return "active again and can log in"
+
+
+@step("a shift always closes, whatever the service or its completion requests")
+def _(api, ctx):
+    need(ctx, "admin_access", "worker_access", "service_id")
+    service = ctx["service_id"]
+
+    def open_shift():
+        status, body = api.call("POST", "/api/shift/self/open",
+                                {"serviceId": service, "date": ctx["today"], "time": "10:00:00"},
+                                token=ctx["worker_access"])
+        expect(status, 200, body)
+        return body["id"]
+
+    def close_shift(shift_id):
+        status, body = api.call("POST", "/api/shift/self/close/%s" % shift_id,
+                                {"date": ctx["today"], "time": "11:00:00", "requestServiceDone": True},
+                                token=ctx["worker_access"])
+        expect(status, 200, body)
+        status, body = api.call("GET", "/api/shift/%s" % shift_id, token=ctx["admin_access"])
+        expect(status, 200, body)
+        if body.get("closed") is not True:
+            raise AssertionError("the shift is still open: %r" % (body,))
+
+    def requests(total, pending):
+        status, body = api.call("GET", "/api/service/completion?serviceId=%s&size=50" % service,
+                                token=ctx["admin_access"])
+        expect(status, 200, body)
+        waiting = [row for row in items(body) if row["status"] == "UNDER_ANALYSIS"]
+        if len(items(body)) != total or len(waiting) != pending:
+            raise AssertionError("expected %s request(s), %s pending, got %r" % (total, pending, body))
+        return waiting[0]["id"] if waiting else None
+
+    def review(request_id, decision):
+        status, body = api.call("POST", "/api/service/completion/%s/%s" % (request_id, decision),
+                                token=ctx["admin_access"])
+        expect(status, 200, body)
+
+    close_shift(open_shift())
+    request_id = requests(1, 1)
+
+    close_shift(open_shift())
+    requests(1, 1)
+
+    working = open_shift()
+    review(request_id, "accept")
+    close_shift(working)
+    requests(1, 0)
+
+    status, body = api.call("POST", "/api/service/reopen/%s" % service, token=ctx["admin_access"])
+    expect(status, 200, body)
+    close_shift(open_shift())
+    review(requests(2, 1), "deny")
+
+    close_shift(open_shift())
+    review(requests(3, 1), "deny")
+    return "pending, closed, reopened and denied all close"
 
 
 @step("unassign the worker")

@@ -3,16 +3,19 @@ package com.lumem.hgest.controllers;
 import com.lumem.hgest.model.shift.Shift;
 import com.lumem.hgest.model.task.Task;
 import com.lumem.hgest.model.task.TaskDTO;
+import com.lumem.hgest.model.task.TaskFilter;
 import com.lumem.hgest.repository.ServiceRepository;
 import com.lumem.hgest.repository.ShiftRepository;
 import com.lumem.hgest.repository.StoredUserRepository;
 import com.lumem.hgest.repository.TaskRepository;
+import com.lumem.hgest.repository.spec.TaskSpecifications;
 import com.lumem.hgest.security.SecurityUser;
 import com.lumem.hgest.web.error.ApiException;
 import com.lumem.hgest.web.error.ErrorCode;
 import jakarta.transaction.Transactional;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -37,24 +40,16 @@ public class SelfTaskController {
         this.storedUserRepository = storedUserRepository;
     }
 
-    @GetMapping("/service/{serviceId}")
-    public List<TaskDTO> getByService(
-            @PathVariable("serviceId") long serviceId,
-            @RequestParam(required = false) Boolean done,
-            @AuthenticationPrincipal SecurityUser caller
-    ){
+    @GetMapping("")
+    public List<TaskDTO> list(@Valid TaskFilter filter, @AuthenticationPrincipal SecurityUser caller){
 
-        if (!storedUserRepository.existsByIdAndAssignedServicesId(caller.getId(), serviceId))
+        if (!storedUserRepository.existsByIdAndAssignedServicesId(caller.getId(), filter.serviceId()))
             throw new ApiException(ErrorCode.NOT_ASSIGNED);
 
-        if (!serviceRepository.existsById(serviceId))
-            throw new ApiException(ErrorCode.SERVICE_NOT_FOUND);
-
-        List<Task> tasks = done == null
-                ? taskRepository.findByServiceId(serviceId)
-                : taskRepository.findByServiceIdAndDone(serviceId, done);
-
-        return tasks.stream().map(TaskDTO::new).toList();
+        return taskRepository.findAll(TaskSpecifications.matching(filter), Sort.by("id"))
+                .stream()
+                .map(TaskDTO::new)
+                .toList();
     }
 
     @PostMapping("/{taskId}/done")

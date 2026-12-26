@@ -2,11 +2,14 @@ package com.lumem.hgest.controllers;
 
 import com.lumem.hgest.model.shift.Shift;
 import com.lumem.hgest.model.shift.ShiftDescription;
+import com.lumem.hgest.model.shift.ShiftFilter;
 import com.lumem.hgest.model.task.Task;
 import com.lumem.hgest.repository.ServiceCompletionRequestRepository;
 import com.lumem.hgest.repository.ServiceRepository;
 import com.lumem.hgest.repository.ShiftRepository;
 import com.lumem.hgest.repository.TaskRepository;
+import com.lumem.hgest.repository.spec.DateRange;
+import com.lumem.hgest.repository.spec.ShiftSpecifications;
 import com.lumem.hgest.storage.PhotoStorage;
 import com.lumem.hgest.web.AfterCommit;
 import com.lumem.hgest.web.error.ApiException;
@@ -154,17 +157,16 @@ public class ShiftController {
             @Nullable String description
     ) { }
 
-    @GetMapping("/user/{userId}")
-    public Page<ShiftDescription> getByUserInRange(
-            @PathVariable Long userId,
-            @RequestParam(required = false) LocalDate start,
-            @RequestParam(required = false) LocalDate end,
-            Pageable pageable) {
+    @GetMapping("")
+    public Page<ShiftDescription> list(ShiftFilter filter, Pageable pageable) {
 
-        LocalDate[] range = resolveRange(start, end);
+        if (Boolean.FALSE.equals(filter.closed()) && filter.serviceId() != null
+                && !serviceRepository.existsById(filter.serviceId()))
+            throw new ApiException(ErrorCode.SERVICE_NOT_FOUND);
 
         return shiftRepository
-                .findByStoredUserIdAndOpenDateBetween(userId, range[0], range[1], pageable)
+                .findAll(ShiftSpecifications.matching(filter)
+                        .and(ShiftSpecifications.lastMonthByDefault(filter)), pageable)
                 .map(ShiftDescription::new);
     }
 
@@ -174,34 +176,9 @@ public class ShiftController {
             @RequestParam(required = false) LocalDate start,
             @RequestParam(required = false) LocalDate end) {
 
-        LocalDate[] range = resolveRange(start, end);
+        DateRange range = DateRange.lastMonthByDefault(start, end);
 
-        return shiftRepository.sumTotalMinutesByUserInRange(userId, range[0], range[1]);
-    }
-
-    @GetMapping("/service/{serviceId}")
-    public Page<ShiftDescription> getByServiceInRange(
-            @PathVariable Long serviceId,
-            @RequestParam(required = false) LocalDate start,
-            @RequestParam(required = false) LocalDate end,
-            Pageable pageable) {
-
-        LocalDate[] range = resolveRange(start, end);
-
-        return shiftRepository
-                .findByServiceIdAndOpenDateBetween(serviceId, range[0], range[1], pageable)
-                .map(ShiftDescription::new);
-    }
-
-    @GetMapping("/service/{serviceId}/open")
-    public List<ShiftDescription> getOpenByService(@PathVariable Long serviceId) {
-
-        if (!serviceRepository.existsById(serviceId))
-            throw new ApiException(ErrorCode.SERVICE_NOT_FOUND);
-
-        return shiftRepository.findByServiceIdAndClosedFalseOrderByIdAsc(serviceId).stream()
-                .map(ShiftDescription::new)
-                .toList();
+        return shiftRepository.sumTotalMinutesByUserInRange(userId, range.start(), range.end());
     }
 
     @GetMapping("/service/{serviceId}/total")
@@ -216,9 +193,9 @@ public class ShiftController {
         if (start == null && end == null)
             return shiftRepository.sumTotalMinutesByService(serviceId);
 
-        LocalDate[] range = resolveRange(start, end);
+        DateRange range = DateRange.lastMonthByDefault(start, end);
 
-        return shiftRepository.sumTotalMinutesByServiceInRange(serviceId, range[0], range[1]);
+        return shiftRepository.sumTotalMinutesByServiceInRange(serviceId, range.start(), range.end());
     }
 
     private Shift find(Long id) {
@@ -228,19 +205,6 @@ public class ShiftController {
 
     private static String blankToNull(String s) {
         return s.isBlank() ? null : s.trim();
-    }
-
-    private LocalDate[] resolveRange(LocalDate start, LocalDate end) {
-
-        LocalDate today = LocalDate.now();
-
-        if (end == null)
-            end = today;
-
-        if (start == null)
-            start = end.minusMonths(1);
-
-        return new LocalDate[]{start, end};
     }
 
 }
