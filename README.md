@@ -27,7 +27,7 @@ details (for example which ids were not found). The status follows the kind of e
 | 403 | logged in, not allowed | `NOT_ASSIGNED`, `SHIFT_NOT_OWNED`, `NO_AUTHORITY`, `ROLE_NOT_ALLOWED`, `FORBIDDEN` |
 | 404 | does not exist (or the caller may not see it) | `SERVICE_NOT_FOUND`, `SHIFT_NOT_FOUND`, `TASK_NOT_FOUND`, `USER_NOT_FOUND`, `REQUEST_NOT_FOUND`, `CLIENT_NOT_FOUND`, `ADDRESS_NOT_FOUND`, `PHOTO_NOT_FOUND` |
 | 405 | wrong HTTP method | `METHOD_NOT_ALLOWED` |
-| 409 | the current state doesn't allow it | `SHIFT_ALREADY_OPEN`, `SERVICE_CLOSED`, `SERVICE_NOT_CLOSED`, `SHIFT_CLOSED`, `ALREADY_REVIEWED`, `NO_OPEN_SHIFT`, `OPEN_SHIFT_ON_OTHER_SERVICE`, `PHOTO_ALREADY_EXISTS`, `USER_INACTIVE`, `USER_HAS_OPEN_SHIFT`, `USER_NAME_TAKEN`, `EMAIL_TAKEN`, `DOCUMENT_TAKEN`, `CLIENT_IN_USE`, `ADDRESS_IN_USE`, `CONFLICT` |
+| 409 | the current state doesn't allow it | `SHIFT_ALREADY_OPEN`, `SERVICE_CLOSED`, `SERVICE_NOT_CLOSED`, `SHIFT_CLOSED`, `ALREADY_REVIEWED`, `NO_OPEN_SHIFT`, `OPEN_SHIFT_ON_OTHER_SERVICE`, `PHOTO_LIMIT_REACHED`, `USER_INACTIVE`, `USER_HAS_OPEN_SHIFT`, `USER_NAME_TAKEN`, `EMAIL_TAKEN`, `DOCUMENT_TAKEN`, `CLIENT_IN_USE`, `ADDRESS_IN_USE`, `CONFLICT` |
 | 502 / 503 | photo storage failed / is not configured | `PHOTO_STORE_FAILED`, `PHOTO_STORAGE_UNAVAILABLE` |
 
 `GET /api/shift/self/open` answers 404 with no body when there is no open shift: that is a normal answer, not an error.
@@ -61,6 +61,18 @@ answering their old `clientName` and `address` text, with `clientId` null, until
 needs a start date, and the end must come after the start; otherwise the answer is `INVALID_EXPECTED_PERIOD`.
 On update, a missing or null field keeps its current value. The `expectedStart` and `expectedEnd` list filters are a
 range over the expected start date only.
+
+## Shift photos
+
+A shift holds up to 16 photos (JPEG, PNG, WebP or HEIC, 10 MB each). Shifts are answered with `photoCount`.
+
+| Endpoint | Who | |
+| --- | --- | --- |
+| `POST /api/shift/self/{id}/photo` | the shift's owner | multipart `file`, one photo per request; `PHOTO_LIMIT_REACHED` past 16 |
+| `GET /api/shift/{id}/photo` | SUPERVISOR+ | array of `{ id, url, expiresAt }`, oldest first, empty when there are none |
+| `DELETE /api/shift/{id}/photo/{photoId}` | SUPERVISOR+ | |
+
+On startup, photos saved in the old `shift.image_source` column are moved to `shift_photo`.
 
 ## Closing shifts and completion requests
 

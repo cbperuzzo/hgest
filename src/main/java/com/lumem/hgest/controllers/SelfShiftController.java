@@ -6,6 +6,7 @@ import com.lumem.hgest.model.service.Service;
 import com.lumem.hgest.model.shift.Shift;
 import com.lumem.hgest.model.shift.ShiftDescription;
 import com.lumem.hgest.model.shift.ShiftFilter;
+import com.lumem.hgest.model.shift.ShiftPhoto;
 import com.lumem.hgest.model.user.StoredUser;
 import com.lumem.hgest.security.SecurityUser;
 import com.lumem.hgest.repository.ServiceRepository;
@@ -48,6 +49,7 @@ public class SelfShiftController {
 
     private static final Logger log = LoggerFactory.getLogger(SelfShiftController.class);
 
+    private static final int MAX_PHOTOS = 16;
     private static final long MAX_PHOTO_BYTES = 10L * 1024 * 1024;
     private static final Map<String, String> PHOTO_TYPES = Map.of(
             "image/jpeg", "jpg",
@@ -193,14 +195,14 @@ public class SelfShiftController {
         if (!photoStorage.isConfigured())
             throw new ApiException(ErrorCode.PHOTO_STORAGE_UNAVAILABLE);
 
-        Shift shift = shiftRepository.findById(id)
+        Shift shift = shiftRepository.findForUpdate(id)
                 .orElseThrow(() -> new ApiException(ErrorCode.SHIFT_NOT_FOUND));
 
         if (shift.getStoredUser().getId() != userId)
             throw new ApiException(ErrorCode.SHIFT_NOT_OWNED);
 
-        if (shift.getImageSource() != null)
-            throw new ApiException(ErrorCode.PHOTO_ALREADY_EXISTS);
+        if (shift.getPhotos().size() >= MAX_PHOTOS)
+            throw new ApiException(ErrorCode.PHOTO_LIMIT_REACHED);
 
         if (file.isEmpty())
             throw new ApiException(ErrorCode.PHOTO_EMPTY);
@@ -222,7 +224,7 @@ public class SelfShiftController {
             throw new ApiException(ErrorCode.PHOTO_STORE_FAILED);
         }
 
-        shift.setImageSource(key);
+        shift.getPhotos().add(new ShiftPhoto(shift, key));
         shiftRepository.save(shift);
 
         return ResponseEntity.ok().build();

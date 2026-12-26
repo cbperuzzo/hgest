@@ -9,7 +9,7 @@ public enum ErrorCode {
     TASK_NOT_FOUND(HttpStatus.NOT_FOUND, "no such task"),
     USER_NOT_FOUND(HttpStatus.NOT_FOUND, "no such user"),
     REQUEST_NOT_FOUND(HttpStatus.NOT_FOUND, "no such completion request"),
-    PHOTO_NOT_FOUND(HttpStatus.NOT_FOUND, "this shift has no photo"),
+    PHOTO_NOT_FOUND(HttpStatus.NOT_FOUND, "this shift has no such photo"),
     CLIENT_NOT_FOUND(HttpStatus.NOT_FOUND, "no such client"),
     ADDRESS_NOT_FOUND(HttpStatus.NOT_FOUND, "this client has no such address"),
 
@@ -26,7 +26,7 @@ public enum ErrorCode {
     ALREADY_REVIEWED(HttpStatus.CONFLICT, "this request was already reviewed"),
     NO_OPEN_SHIFT(HttpStatus.CONFLICT, "no open shift"),
     OPEN_SHIFT_ON_OTHER_SERVICE(HttpStatus.CONFLICT, "the open shift of this user is on another service"),
-    PHOTO_ALREADY_EXISTS(HttpStatus.CONFLICT, "this shift already has a photo"),
+    PHOTO_LIMIT_REACHED(HttpStatus.CONFLICT, "this shift already has 16 photos"),
     USER_INACTIVE(HttpStatus.CONFLICT, "inactive user"),
     USER_HAS_OPEN_SHIFT(HttpStatus.CONFLICT, "the user has an open shift on this service"),
     USER_NAME_TAKEN(HttpStatus.CONFLICT, "a user with this exact name is already in the database"),

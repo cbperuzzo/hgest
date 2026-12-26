@@ -5,11 +5,14 @@ import com.lumem.hgest.model.task.Task;
 import com.lumem.hgest.model.user.StoredUser;
 import jakarta.annotation.Nullable;
 import jakarta.persistence.*;
+import org.hibernate.annotations.Formula;
 
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 @Entity
@@ -51,6 +54,13 @@ public class Shift {
 
     @OneToMany(mappedBy = "completionShift",fetch = FetchType.LAZY)
     private Set<Task> completedTasks = new LinkedHashSet<>();
+
+    @OneToMany(mappedBy = "shift", fetch = FetchType.LAZY, cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("id")
+    private List<ShiftPhoto> photos = new ArrayList<>();
+
+    @Formula("(select count(*) from shift_photo p where p.shift_id = id)")
+    private int photoCount;
 
     public Shift(){
 
@@ -155,12 +165,17 @@ public class Shift {
         this.description = description;
     }
 
-    public String getImageSource() {
-        return imageSource;
+    public void moveImageSourceToPhotos() {
+        photos.add(new ShiftPhoto(this, imageSource));
+        imageSource = null;
     }
 
-    public void setImageSource(String imageSource) {
-        this.imageSource = imageSource;
+    public List<ShiftPhoto> getPhotos() {
+        return photos;
+    }
+
+    public int getPhotoCount() {
+        return photoCount;
     }
 
     public Instant getRegisteredOpening() {

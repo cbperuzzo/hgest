@@ -9,6 +9,7 @@ import com.lumem.hgest.model.service.Service;
 import com.lumem.hgest.model.service.ServiceDTO;
 import com.lumem.hgest.model.service.ServiceFilter;
 import com.lumem.hgest.model.shift.Shift;
+import com.lumem.hgest.model.shift.ShiftPhoto;
 import com.lumem.hgest.model.user.StoredUser;
 import com.lumem.hgest.repository.ServiceCompletionRequestRepository;
 import com.lumem.hgest.repository.ServiceRepository;
@@ -33,7 +34,6 @@ import org.springframework.web.bind.annotation.*;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -126,7 +126,10 @@ public class ServiceController {
 
         Service service = find(id);
         List<Shift> shifts = shiftRepository.findByServiceId(id);
-        List<String> photos = shifts.stream().map(Shift::getImageSource).filter(Objects::nonNull).toList();
+        List<String> photos = shifts.stream()
+                .flatMap(shift -> shift.getPhotos().stream())
+                .map(ShiftPhoto::getStorageKey)
+                .toList();
 
         completionRequestRepository.deleteByServiceId(id);
         service.getTasks().clear();

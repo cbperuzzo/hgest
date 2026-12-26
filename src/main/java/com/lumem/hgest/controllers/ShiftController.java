@@ -3,6 +3,7 @@ package com.lumem.hgest.controllers;
 import com.lumem.hgest.model.shift.Shift;
 import com.lumem.hgest.model.shift.ShiftDescription;
 import com.lumem.hgest.model.shift.ShiftFilter;
+import com.lumem.hgest.model.shift.ShiftPhoto;
 import com.lumem.hgest.model.task.Task;
 import com.lumem.hgest.repository.ServiceCompletionRequestRepository;
 import com.lumem.hgest.repository.ServiceRepository;
@@ -53,39 +54,43 @@ public class ShiftController {
     }
 
     @GetMapping("/{id}/photo")
-    public PhotoLink getPhoto(@PathVariable Long id) {
+    public List<PhotoLink> getPhotos(@PathVariable Long id) {
 
         Shift shift = find(id);
 
-        if (shift.getImageSource() == null)
-            throw new ApiException(ErrorCode.PHOTO_NOT_FOUND);
+        if (shift.getPhotos().isEmpty())
+            return List.of();
 
         if (!photoStorage.isConfigured())
             throw new ApiException(ErrorCode.PHOTO_STORAGE_UNAVAILABLE);
 
-        return new PhotoLink(
-                photoStorage.presignedGetUrl(shift.getImageSource(), PHOTO_LINK_TTL).toString(),
-                Instant.now().plus(PHOTO_LINK_TTL));
+        Instant expiresAt = Instant.now().plus(PHOTO_LINK_TTL);
+
+        return shift.getPhotos().stream()
+                .map(photo -> new PhotoLink(
+                        photo.getId(),
+                        photoStorage.presignedGetUrl(photo.getStorageKey(), PHOTO_LINK_TTL).toString(),
+                        expiresAt))
+                .toList();
     }
 
-    @DeleteMapping("/{id}/photo")
-    public ResponseEntity<?> deletePhoto(@PathVariable Long id) {
+    @DeleteMapping("/{id}/photo/{photoId}")
+    public ResponseEntity<?> deletePhoto(@PathVariable Long id, @PathVariable long photoId) {
 
         Shift shift = find(id);
-        String key = shift.getImageSource();
+        ShiftPhoto photo = shift.getPhotos().stream()
+                .filter(candidate -> candidate.getId() == photoId)
+                .findFirst()
+                .orElseThrow(() -> new ApiException(ErrorCode.PHOTO_NOT_FOUND));
 
-        if (key == null)
-            throw new ApiException(ErrorCode.PHOTO_NOT_FOUND);
+        shift.getPhotos().remove(photo);
 
-        shift.setImageSource(null);
-        shiftRepository.save(shift);
-
-        AfterCommit.run(() -> photoStorage.deleteQuietly(key));
+        AfterCommit.run(() -> photoStorage.deleteQuietly(photo.getStorageKey()));
 
         return ResponseEntity.noContent().build();
     }
 
-    public record PhotoLink(String url, Instant expiresAt) { }
+    public record PhotoLink(long id, String url, Instant expiresAt) { }
 
     @GetMapping("/{id:\\d+}")
     public ShiftDescription getById(@PathVariable Long id) {
@@ -128,7 +133,7 @@ public class ShiftController {
     public ResponseEntity<?> delete(@PathVariable Long id) {
 
         Shift shift = find(id);
-        String photo = shift.getImageSource();
+        List<String> photos = shift.getPhotos().stream().map(ShiftPhoto::getStorageKey).toList();
 
         completionRequestRepository.deleteByShiftId(shift.getId());
 
@@ -142,8 +147,7 @@ public class ShiftController {
 
         shiftRepository.delete(shift);
 
-        if (photo != null)
-            AfterCommit.run(() -> photoStorage.deleteQuietly(photo));
+        AfterCommit.run(() -> photos.forEach(photoStorage::deleteQuietly));
 
         return ResponseEntity.noContent().build();
     }

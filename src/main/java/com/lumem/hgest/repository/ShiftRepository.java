@@ -1,8 +1,10 @@
 package com.lumem.hgest.repository;
 
 import com.lumem.hgest.model.shift.Shift;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -37,6 +39,12 @@ public interface ShiftRepository extends JpaRepository<Shift, Long>, JpaSpecific
     boolean existsByStoredUserIdAndServiceIdAndClosedFalse(long userId, long serviceId);
 
     List<Shift> findByServiceId(long serviceId);
+
+    List<Shift> findByImageSourceIsNotNull();
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from Shift s where s.id = :id")
+    Optional<Shift> findForUpdate(@Param("id") long id);
 
     @Query("""
            SELECT COALESCE(SUM(s.totalMinutes), 0)

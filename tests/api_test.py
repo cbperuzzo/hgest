@@ -1034,32 +1034,67 @@ def _(api, ctx):
     return expect_error(status, body, 409, "NO_OPEN_SHIFT")
 
 
-@step("the owner can send a photo after closing")
+@step("the owner can send up to 16 photos")
 def _(api, ctx):
-    need(ctx, "worker_access", "shift_id")
-    png = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00"
-           b"\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18\xd8N\x00"
-           b"\x00\x00\x00IEND\xaeB`\x82")
-    status, body = api.upload("/api/shift/self/%s/photo" % ctx["shift_id"], "file", "shift.png", "image/png", png,
-                              token=ctx["worker_access"])
+    need(ctx, "worker_access", "admin_access", "shift_id")
+    png = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+                        "0000000d49444154789c6360f8cfc0000003010100c9fe92ef0000000049454e44ae426082")
+
+    def send(token):
+        return api.upload("/api/shift/self/%s/photo" % ctx["shift_id"], "file", "shift.png", "image/png", png, token)
+
+    status, body = send(ctx["worker_access"])
     if status == 503:
+        expect_error(status, body, 503, "PHOTO_STORAGE_UNAVAILABLE")
         raise Skip("photo storage is not configured on this server")
-    expect(status, (200, 201, 204), body)
+    expect(status, 200, body)
+    status, body = send(ctx["admin_access"])
+    expect_error(status, body, 403, "SHIFT_NOT_OWNED")
+
+    statuses = []
+    threads = [threading.Thread(target=lambda: statuses.append(send(ctx["worker_access"])[0])) for _ in range(18)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    if sorted(statuses) != [200] * 15 + [409] * 3:
+        raise AssertionError("expected 15 accepted and 3 refused, got %r" % (sorted(statuses),))
+    status, body = send(ctx["worker_access"])
+    refused = expect_error(status, body, 409, "PHOTO_LIMIT_REACHED")
+
+    status, body = api.call("GET", "/api/shift/%s" % ctx["shift_id"], token=ctx["admin_access"])
+    expect(status, 200, body)
+    if body.get("photoCount") != 16:
+        raise AssertionError("expected photoCount 16, got %r" % (body.get("photoCount"),))
     ctx["photo_sent"] = True
-    status, body = api.upload("/api/shift/self/%s/photo" % ctx["shift_id"], "file", "shift.png", "image/png", png,
-                              token=ctx["worker_access"])
-    return "sent; a second one: " + expect_error(status, body, 409, "PHOTO_ALREADY_EXISTS")
+    return "16 sent; one more: " + refused
 
 
-@step("a supervisor can delete the photo")
+@step("a supervisor can list and delete the photos")
 def _(api, ctx):
-    need(ctx, "admin_access", "shift_id")
-    if ctx.get("photo_sent"):
-        status, body = api.call("DELETE", "/api/shift/%s/photo" % ctx["shift_id"], token=ctx["admin_access"])
-        expect(status, 204, body)
-    status, body = api.call("DELETE", "/api/shift/%s/photo" % ctx["shift_id"], token=ctx["admin_access"])
-    detail = expect_error(status, body, 404, "PHOTO_NOT_FOUND")
-    return ("deleted; again: " if ctx.get("photo_sent") else "no photo: ") + detail
+    need(ctx, "admin_access", "worker_access", "shift_id")
+    path = "/api/shift/%s/photo" % ctx["shift_id"]
+    status, body = api.call("GET", path, token=ctx["worker_access"])
+    denied(status, body)
+    status, body = api.call("GET", path, token=ctx["admin_access"])
+    expect(status, 200, body)
+    if not ctx.get("photo_sent"):
+        if body != []:
+            raise AssertionError("expected no photos, got %r" % (body,))
+        status, body = api.call("DELETE", path + "/99999999", token=ctx["admin_access"])
+        return "no photo: " + expect_error(status, body, 404, "PHOTO_NOT_FOUND")
+    if len(body) != 16 or len({photo["url"] for photo in body}) != 16 or not all(p.get("id") for p in body):
+        raise AssertionError("expected 16 different links, got %r" % (body,))
+    first = body[0]["id"]
+    status, body = api.call("DELETE", path + "/%s" % first, token=ctx["admin_access"])
+    expect(status, 204, body)
+    status, body = api.call("DELETE", path + "/%s" % first, token=ctx["admin_access"])
+    again = expect_error(status, body, 404, "PHOTO_NOT_FOUND")
+    status, body = api.call("GET", path, token=ctx["admin_access"])
+    expect(status, 200, body)
+    if len(body) != 15 or has_id(body, first):
+        raise AssertionError("expected 15 photos left, got %r" % (body,))
+    return "one deleted, 15 left; again: " + again
 
 
 @step("a supervisor can correct a closed shift")
