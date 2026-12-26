@@ -22,8 +22,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 
 DEFAULT_BASE = "http://localhost:8080"
 DEFAULT_USER = "admin"
@@ -714,13 +713,6 @@ def _(api, ctx):
     expect(status, 200, body)
     if period(body) != wanted:
         raise AssertionError("a refused update changed the service: %r" % (period(body),))
-    status, body = api.call("POST", path, {"replaceExpectedPeriod": True, "expectedStartDate": day},
-                            token=ctx["admin_access"])
-    expect(status, 200, body)
-    if period(body) != (day, None, None, None):
-        raise AssertionError("replaceExpectedPeriod did not clear the missing fields: %r" % (period(body),))
-    status, body = api.call("POST", path, dict(zip(keys, wanted)), token=ctx["admin_access"])
-    expect(status, 200, body)
     return "saved, kept and validated"
 
 
@@ -1479,117 +1471,6 @@ def _(api, ctx):
     return "pending, closed, reopened and denied all close"
 
 
-def schedule_body(start, end):
-    return {"startDate": start.date().isoformat(), "startTime": start.strftime("%H:%M:%S"),
-            "endDate": end.date().isoformat(), "endTime": end.strftime("%H:%M:%S")}
-
-
-@step("schedule shifts for a worker, never overlapping")
-def _(api, ctx):
-    need(ctx, "admin_access", "worker_access", "service_id", "worker_id")
-    base = datetime(2031, 5, 10, 22, 0)
-    hour = timedelta(hours=1)
-
-    def create(start, end, **changes):
-        body = dict(schedule_body(start, end), serviceId=ctx["service_id"], userId=ctx["worker_id"])
-        body.update(changes)
-        return api.call("POST", "/api/schedule/create", body, token=ctx["admin_access"])
-
-    status, first = create(base, base + 8 * hour)
-    expect(status, 200, first)
-    if (first["startDate"], first["endDate"], first["endTime"]) != ("2031-05-10", "2031-05-11", "06:00:00"):
-        raise AssertionError("unexpected schedule: %r" % (first,))
-
-    for start, end in ((base, base), (base, base - hour)):
-        expect_error(*create(start, end), 400, "INVALID_SCHEDULE_PERIOD")
-    for start, end in ((0, 8), (-1, 1), (7, 9), (2, 3), (-1, 9)):
-        expect_error(*create(base + start * hour, base + end * hour), 409, "SCHEDULE_OVERLAP")
-    expect_error(*create(base, base + hour, serviceId=0), 404, "SERVICE_NOT_FOUND")
-    expect_error(*create(base, base + hour, userId=0), 404, "USER_NOT_FOUND")
-    expect_error(*create(base, base + hour, endTime=None), 400, "VALIDATION_FAILED")
-
-    status, body = api.call("POST", "/api/service/open", {"os": ctx["service_os"] + 3}, token=ctx["admin_access"])
-    expect(status, 200, body)
-    other = body["id"]
-    try:
-        expect_error(*create(base + 20 * hour, base + 21 * hour, serviceId=other), 403, "NOT_ASSIGNED")
-        status, body = api.call("POST", "/api/service/assign/%s" % other, {"userIds": [ctx["worker_id"]]},
-                                token=ctx["admin_access"])
-        expect(status, 200, body)
-        expect_error(*create(base + hour, base + 2 * hour, serviceId=other), 409, "SCHEDULE_OVERLAP")
-        status, body = create(base + 20 * hour, base + 21 * hour, serviceId=other)
-        expect(status, 200, body)
-        status, body = api.call("POST", "/api/service/close/%s" % other, token=ctx["admin_access"])
-        expect(status, 200, body)
-        expect_error(*create(base + 30 * hour, base + 31 * hour, serviceId=other), 409, "SERVICE_CLOSED")
-        status, body = api.call("GET", "/api/schedule/self?size=100", token=ctx["worker_access"])
-        expect(status, 200, body)
-        if any(row["serviceId"] == other for row in items(body)):
-            raise AssertionError("a schedule of a closed service is offered to the worker")
-    finally:
-        status, body = api.call("DELETE", "/api/service/%s" % other, token=ctx["admin_access"])
-        expect(status, 204, body)
-
-    status, second = create(base + 8 * hour, base + 9 * hour)
-    expect(status, 200, second)
-    path = "/api/schedule/update/%s" % second["id"]
-    status, body = api.call("POST", path, schedule_body(base + 7 * hour, base + 9 * hour), token=ctx["admin_access"])
-    expect_error(status, body, 409, "SCHEDULE_OVERLAP")
-    status, body = api.call("POST", path, schedule_body(base + 8 * hour, base + 10 * hour), token=ctx["admin_access"])
-    expect(status, 200, body)
-
-    with ThreadPoolExecutor(8) as pool:
-        codes = sorted(pool.map(lambda _: create(base + 40 * hour, base + 41 * hour)[0], range(8)))
-    if codes != [200] + [409] * 7:
-        raise AssertionError("simultaneous schedules: %r" % (codes,))
-
-    def listed(query):
-        status, body = api.call("GET", "/api/schedule?serviceId=%s&%s" % (ctx["service_id"], query),
-                                token=ctx["admin_access"])
-        expect(status, 200, body)
-        return [row["id"] for row in items(body)]
-
-    if listed("start=2031-05-11&end=2031-05-11") != [first["id"], second["id"]]:
-        raise AssertionError("the day filter should list schedules that touch the day, in order")
-    if listed("start=2031-05-01&end=2031-05-09"):
-        raise AssertionError("schedules listed outside their days")
-    status, body = api.call("DELETE", "/api/schedule/%s" % second["id"], token=ctx["admin_access"])
-    expect(status, 204, body)
-    status, body = api.call("GET", "/api/schedule/%s" % second["id"], token=ctx["admin_access"])
-    return "8 at once: 1 saved; deleted: " + expect_error(status, body, 404, "SCHEDULE_NOT_FOUND")
-
-
-@step("a worker sees their schedules until 24 hours after the end")
-def _(api, ctx):
-    need(ctx, "admin_access", "worker_access", "service_id", "worker_id")
-    now = datetime.now(timezone(timedelta(hours=-3))).replace(tzinfo=None, microsecond=0)
-    hour = timedelta(hours=1)
-    ids = {}
-    for name, start, end in (("soon", 5, 6), ("now", -1, 1), ("ended", -24, -23.9), ("old", -26, -24.1)):
-        status, body = api.call("POST", "/api/schedule/create",
-                                dict(schedule_body(now + start * hour, now + end * hour),
-                                     serviceId=ctx["service_id"], userId=ctx["worker_id"]), token=ctx["admin_access"])
-        expect(status, 200, body)
-        ids[name] = body["id"]
-    status, body = api.call("GET", "/api/schedule/self?size=100", token=ctx["worker_access"])
-    expect(status, 200, body)
-    rows = items(body)
-    seen = [row["id"] for row in rows]
-    if seen[:3] != [ids["ended"], ids["now"], ids["soon"]] or ids["old"] in seen:
-        raise AssertionError("expected ended, now and soon in order: %r in %r" % (ids, seen))
-    if any(row["userId"] != ctx["worker_id"] for row in rows):
-        raise AssertionError("another user's schedule was listed")
-    status, body = api.call("GET", "/api/schedule/self?size=100", token=ctx["admin_access"])
-    expect(status, 200, body)
-    if any(row["userId"] == ctx["worker_id"] for row in items(body)):
-        raise AssertionError("the worker's schedules leaked to another user")
-    for method, path in (("GET", "/api/schedule"), ("DELETE", "/api/schedule/%s" % ids["now"]),
-                         ("POST", "/api/schedule/create")):
-        body = dict(schedule_body(now, now + hour), serviceId=ctx["service_id"], userId=ctx["worker_id"])
-        denied(*api.call(method, path, body if method == "POST" else None, token=ctx["worker_access"]))
-    return "in order; older ones hidden; workers can't manage them"
-
-
 @step("unassign the worker")
 def _(api, ctx):
     need(ctx, "admin_access", "worker_access", "service_id", "worker_id")
@@ -1597,12 +1478,7 @@ def _(api, ctx):
                             {"userIds": [ctx["worker_id"]]}, token=ctx["admin_access"])
     expect(status, 200, body)
     status, body = api.call("GET", "/api/service/self/%s" % ctx["service_id"], token=ctx["worker_access"])
-    refused = expect_error(status, body, 404, "SERVICE_NOT_FOUND")
-    status, rows = api.call("GET", "/api/schedule?size=100&serviceId=%s" % ctx["service_id"], token=ctx["admin_access"])
-    expect(status, 200, rows)
-    if len(items(rows)) != 2:
-        raise AssertionError("only the two ended schedules should remain: %r" % (rows,))
-    return "unassigned, future schedules gone; the worker now gets " + refused
+    return "unassigned; the worker now gets " + expect_error(status, body, 404, "SERVICE_NOT_FOUND")
 
 
 @step("close the service")

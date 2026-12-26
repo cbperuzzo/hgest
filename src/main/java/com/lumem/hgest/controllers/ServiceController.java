@@ -14,12 +14,10 @@ import com.lumem.hgest.model.user.StoredUser;
 import com.lumem.hgest.repository.ServiceCompletionRequestRepository;
 import com.lumem.hgest.repository.ServiceRepository;
 import com.lumem.hgest.repository.ShiftRepository;
-import com.lumem.hgest.repository.ShiftScheduleRepository;
 import com.lumem.hgest.repository.StoredUserRepository;
 import com.lumem.hgest.repository.spec.ServiceSpecifications;
 import com.lumem.hgest.storage.PhotoStorage;
 import com.lumem.hgest.web.AfterCommit;
-import com.lumem.hgest.web.LocalClock;
 import com.lumem.hgest.web.error.ApiException;
 import com.lumem.hgest.web.error.ErrorCode;
 import jakarta.annotation.Nullable;
@@ -51,18 +49,14 @@ public class ServiceController {
     private final ServiceCompletionRequestRepository completionRequestRepository;
     private final PhotoStorage photoStorage;
     private final ClientRegistry clientRegistry;
-    private final ShiftScheduleRepository scheduleRepository;
-    private final LocalClock clock;
 
-    public ServiceController(ServiceRepository serviceRepository, StoredUserRepository storedUserRepository, ShiftRepository shiftRepository, ServiceCompletionRequestRepository completionRequestRepository, PhotoStorage photoStorage, ClientRegistry clientRegistry, ShiftScheduleRepository scheduleRepository, LocalClock clock) {
+    public ServiceController(ServiceRepository serviceRepository, StoredUserRepository storedUserRepository, ShiftRepository shiftRepository, ServiceCompletionRequestRepository completionRequestRepository, PhotoStorage photoStorage, ClientRegistry clientRegistry) {
         this.serviceRepository = serviceRepository;
         this.storedUserRepository = storedUserRepository;
         this.shiftRepository = shiftRepository;
         this.completionRequestRepository = completionRequestRepository;
         this.photoStorage = photoStorage;
         this.clientRegistry = clientRegistry;
-        this.scheduleRepository = scheduleRepository;
-        this.clock = clock;
     }
 
     @PostMapping("/open")
@@ -121,13 +115,6 @@ public class ServiceController {
         if (request.os() != null)
             service.setOs(request.os());
 
-        if (Boolean.TRUE.equals(request.replaceExpectedPeriod())) {
-            service.setExpectedStartDate(null);
-            service.setExpectedStartTime(null);
-            service.setExpectedEndDate(null);
-            service.setExpectedEndTime(null);
-        }
-
         applyExpectedPeriod(service, request.expectedStartDate(), request.expectedStartTime(), request.expectedEndDate(), request.expectedEndTime());
         applyClient(service, request.client());
 
@@ -144,7 +131,6 @@ public class ServiceController {
                 .map(ShiftPhoto::getStorageKey)
                 .toList();
 
-        scheduleRepository.deleteByServiceId(id);
         completionRequestRepository.deleteByServiceId(id);
         service.getTasks().clear();
         serviceRepository.flush();
@@ -218,7 +204,6 @@ public class ServiceController {
             throw new ApiException(ErrorCode.USER_HAS_OPEN_SHIFT, "these users have an open shift on this service: " + working);
 
         found.forEach(service.getAssignees()::remove);
-        scheduleRepository.deleteEndingAfter(service.getId(), found.stream().map(StoredUser::getId).toList(), clock.now());
 
         serviceRepository.save(service);
 
@@ -336,7 +321,6 @@ public class ServiceController {
 
     public record UpdateServiceRequest(
             @Nullable Long os,
-            @Nullable Boolean replaceExpectedPeriod,
             @Nullable LocalDate expectedStartDate,
             @Nullable LocalTime expectedStartTime,
             @Nullable LocalDate expectedEndDate,

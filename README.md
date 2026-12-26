@@ -59,35 +59,8 @@ answering their old `clientName` and `address` text, with `clientId` null, until
 `POST /api/service/open` and `/api/service/update/{id}` take `expectedStartDate`, `expectedStartTime`,
 `expectedEndDate` and `expectedEndTime`, all optional and returned with every service. A time needs its date, an end
 needs a start date, and the end must come after the start; otherwise the answer is `INVALID_EXPECTED_PERIOD`.
-On update, a missing or null field keeps its current value, unless `replaceExpectedPeriod: true` is sent: then the four
-fields are saved exactly as sent, and a missing one is cleared. The `expectedStart` and `expectedEnd` list filters are a
+On update, a missing or null field keeps its current value. The `expectedStart` and `expectedEnd` list filters are a
 range over the expected start date only.
-
-## Scheduled shifts
-
-A schedule books one user on one service from a start to an end, each with date and time. It is only a plan: real shifts
-are still opened and closed as before. Rules, all checked by the API:
-
-- The end comes after the start (`INVALID_SCHEDULE_PERIOD`).
-- Two schedules of the same user never overlap, whatever their services (`SCHEDULE_OVERLAP`). One may start at the
-  minute another ends.
-- The user is active and assigned to the service (`USER_INACTIVE`, `NOT_ASSIGNED`), and the service is open
-  (`SERVICE_CLOSED`).
-
-| Endpoint | Who | |
-| --- | --- | --- |
-| `GET /api/schedule` | SUPERVISOR+ | see the filters below; earliest start first |
-| `GET /api/schedule/{id}` | SUPERVISOR+ | |
-| `POST /api/schedule/create` | SUPERVISOR+ | `serviceId`, `userId`, `startDate`, `startTime`, `endDate`, `endTime` |
-| `POST /api/schedule/update/{id}` | SUPERVISOR+ | the four date and time fields, all required |
-| `DELETE /api/schedule/{id}` | SUPERVISOR+ | |
-| `GET /api/schedule/self` | any user | their own schedules, earliest start first |
-
-`/self` answers schedules that are in progress, still to come, or ended at most 24 hours ago, and only on open services
-the user is still assigned to. "Now" is read in `hgest.timezone` (`HGEST_TIMEZONE`, default `America/Sao_Paulo`).
-
-Unassigning a user from a service deletes their schedules there that haven't ended yet. Deleting a service deletes all
-of its schedules.
 
 ## Shift photos
 
@@ -119,7 +92,6 @@ Each resource has one list endpoint. Filters are optional query parameters and a
 | `GET /api/service/self` | any user, only services assigned to them | the same, without `all` |
 | `GET /api/shift` | SUPERVISOR+ | `userId`, `serviceId`, `closed`, `start`, `end`, `all` |
 | `GET /api/shift/self` | any user, only their own shifts | `serviceId`, `closed`, `start`, `end` |
-| `GET /api/schedule` | SUPERVISOR+ | `userId`, `serviceId`, `start`, `end` (schedules that touch those days) |
 | `GET /api/task` | SUPERVISOR+ | `serviceId` (required), `done` |
 | `GET /api/task/self` | any user assigned to the service | `serviceId` (required), `done` |
 | `GET /api/user` | SUPERVISOR+ | `name`, `serviceId` (users assigned to it) |
