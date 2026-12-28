@@ -24,10 +24,10 @@ details (for example which ids were not found). The status follows the kind of e
 | --- | --- | --- |
 | 400 | the request is wrong | `NO_TASKS`, `TASK_DESCRIPTION_EMPTY`, `NO_USERS`, `INVALID_ID`, `USER_NAME_HAS_AT`, `REQUIRED_FIELDS`, `ROLE_NOT_FOUND`, `INVALID_EXPECTED_PERIOD`, `INVALID_DOCUMENT`, `ADDRESS_EMPTY`, `NOTE_TOO_LONG`, `WRONG_PASSWORD`, `PHOTO_EMPTY`, `PHOTO_TOO_LARGE`, `PHOTO_TYPE_UNSUPPORTED`, `VALIDATION_FAILED`, `MALFORMED_BODY`, `BAD_PARAMETER` |
 | 401 | not logged in | `BAD_CREDENTIALS`, `INVALID_REFRESH_TOKEN`, `UNAUTHORIZED` |
-| 403 | logged in, not allowed | `NOT_ASSIGNED`, `SHIFT_NOT_OWNED`, `NO_AUTHORITY`, `ROLE_NOT_ALLOWED`, `FORBIDDEN` |
+| 403 | logged in, not allowed | `NOT_ASSIGNED`, `TASK_NOT_ASSIGNED`, `SHIFT_NOT_OWNED`, `NO_AUTHORITY`, `ROLE_NOT_ALLOWED`, `FORBIDDEN` |
 | 404 | does not exist (or the caller may not see it) | `SERVICE_NOT_FOUND`, `SHIFT_NOT_FOUND`, `TASK_NOT_FOUND`, `USER_NOT_FOUND`, `REQUEST_NOT_FOUND`, `CLIENT_NOT_FOUND`, `ADDRESS_NOT_FOUND`, `PHOTO_NOT_FOUND` |
 | 405 | wrong HTTP method | `METHOD_NOT_ALLOWED` |
-| 409 | the current state doesn't allow it | `SHIFT_ALREADY_OPEN`, `SERVICE_CLOSED`, `SERVICE_NOT_CLOSED`, `SHIFT_CLOSED`, `ALREADY_REVIEWED`, `NO_OPEN_SHIFT`, `OPEN_SHIFT_ON_OTHER_SERVICE`, `PHOTO_LIMIT_REACHED`, `USER_INACTIVE`, `USER_HAS_OPEN_SHIFT`, `USER_NAME_TAKEN`, `EMAIL_TAKEN`, `DOCUMENT_TAKEN`, `CLIENT_IN_USE`, `ADDRESS_IN_USE`, `CONFLICT` |
+| 409 | the current state doesn't allow it | `SHIFT_ALREADY_OPEN`, `SERVICE_CLOSED`, `SERVICE_NOT_CLOSED`, `SHIFT_CLOSED`, `ALREADY_REVIEWED`, `NO_OPEN_SHIFT`, `OPEN_SHIFT_ON_OTHER_SERVICE`, `PHOTO_LIMIT_REACHED`, `USER_INACTIVE`, `USER_NOT_ON_SERVICE`, `USER_HAS_OPEN_SHIFT`, `USER_NAME_TAKEN`, `EMAIL_TAKEN`, `DOCUMENT_TAKEN`, `CLIENT_IN_USE`, `ADDRESS_IN_USE`, `CONFLICT` |
 | 502 / 503 | photo storage failed / is not configured | `PHOTO_STORE_FAILED`, `PHOTO_STORAGE_UNAVAILABLE` |
 
 `GET /api/shift/self/open` answers 404 with no body when there is no open shift: that is a normal answer, not an error.
@@ -54,13 +54,25 @@ Clients are records without a login, managed by SUPERVISOR+. Each has a name, op
 On update, leaving `client` out keeps the current client and address. Services created before the registry keep
 answering their old `clientName` and `address` text, with `clientId` null, until a client is linked.
 
-## Expected period of a service
+## Tasks
 
-`POST /api/service/open` and `/api/service/update/{id}` take `expectedStartDate`, `expectedStartTime`,
-`expectedEndDate` and `expectedEndTime`, all optional and returned with every service. A time needs its date, an end
-needs a start date, and the end must come after the start; otherwise the answer is `INVALID_EXPECTED_PERIOD`.
-On update, a missing or null field keeps its current value. The `expectedStart` and `expectedEnd` list filters are a
-range over the expected start date only.
+Each task has a description, an expected start and end (both required, the end after the start) and any number of
+assigned users, who must already be assigned to its service.
+
+| Endpoint | Who | Body |
+| --- | --- | --- |
+| `POST /api/task/create` | SUPERVISOR+ | `{ serviceId, description, expectedStart, expectedEnd, userIds }`, one task per request, `userIds` optional |
+| `POST /api/task/update/{id}` | SUPERVISOR+ | same without `serviceId`; a missing field keeps its value, `userIds: []` clears the users |
+| `DELETE /api/task/{id}` | SUPERVISOR+ | |
+| `POST /api/task/self/{id}/done`, `/undone` | users assigned to the task | |
+| `POST /api/task/self/done` | users assigned to all of the tasks | `{ taskIds }` |
+
+`expectedStart` and `expectedEnd` are local date-times (`2030-01-15T08:00`). Tasks created before these fields have
+neither, nor users, until they are edited.
+
+Marking a task done needs an open shift on its service and the service not closed; a completion request under analysis
+doesn't get in the way. Marking a done task again keeps the first completion. Unassigning a user from a service also
+takes them off its pending tasks.
 
 ## Shift photos
 
@@ -88,12 +100,12 @@ Each resource has one list endpoint. Filters are optional query parameters and a
 
 | Endpoint | Who | Filters |
 | --- | --- | --- |
-| `GET /api/service` | SUPERVISOR+ | `q` (client or OS), `os`, `closed`, `startDate`, `endDate`, `expectedStart`, `expectedEnd`, `all` |
+| `GET /api/service` | SUPERVISOR+ | `q` (client or OS), `os`, `closed`, `startDate`, `endDate`, `all` |
 | `GET /api/service/self` | any user, only services assigned to them | the same, without `all` |
 | `GET /api/shift` | SUPERVISOR+ | `userId`, `userName` (part of the name), `serviceId`, `closed`, `start`, `end`, `all` |
 | `GET /api/shift/self` | any user, only their own shifts | `serviceId`, `closed`, `start`, `end` |
-| `GET /api/task` | SUPERVISOR+ | `serviceId` (required), `done` |
-| `GET /api/task/self` | any user assigned to the service | `serviceId` (required), `done` |
+| `GET /api/task` | SUPERVISOR+ | `serviceId`, `userId` (assigned to the task), at least one of them; `done`, `serviceClosed` |
+| `GET /api/task/self` | any user | the same; with `serviceId`, every task of that service (must be assigned to it), without it only the caller's tasks |
 | `GET /api/user` | SUPERVISOR+ | `name`, `serviceId` (users assigned to it) |
 | `GET /api/client` | SUPERVISOR+ | `q` (name, or start of the CPF/CNPJ) |
 | `GET /api/service/completion` | SUPERVISOR+ | `status`, `serviceId` |
@@ -104,8 +116,8 @@ The `/self` lists have no default window.
 
 `GET /api/shift/total` takes the same filters as `GET /api/shift` and answers the sum of the minutes of those shifts.
 
-`GET /api/service/self` is ordered by expected start: first from yesterday onwards, nearest first; then the older ones,
-most recent first; then those without a date. "Yesterday" is read in `hgest.timezone` (`HGEST_TIMEZONE`, default
-`America/Sao_Paulo`). A `sort` parameter replaces this order.
+Services are listed newest first. `GET /api/task/self` is ordered by expected start: first from 24 hours ago onwards,
+nearest first; then the older ones, most recent first; then those without a date. "Now" is read in `hgest.timezone`
+(`HGEST_TIMEZONE`, default `America/Sao_Paulo`).
 
 To add a filter, add a field to the `*Filter` record and a condition to the matching class in `repository/spec`.

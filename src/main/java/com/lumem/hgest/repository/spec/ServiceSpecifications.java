@@ -3,11 +3,9 @@ package com.lumem.hgest.repository.spec;
 import com.lumem.hgest.model.service.Service;
 import com.lumem.hgest.model.service.ServiceFilter;
 import jakarta.persistence.criteria.JoinType;
-import jakarta.persistence.criteria.Path;
 import org.springframework.data.jpa.domain.Specification;
 
 import java.time.LocalDate;
-import java.time.LocalTime;
 
 public final class ServiceSpecifications {
 
@@ -19,10 +17,7 @@ public final class ServiceSpecifications {
                 os(filter.os()),
                 closed(filter.closed()),
                 from("openDate", filter.startDate()),
-                to("openDate", filter.endDate()),
-                from("expectedStartDate", filter.expectedStart()),
-                to("expectedStartDate", filter.expectedEnd()),
-                orderedByExpectedStart()
+                to("openDate", filter.endDate())
         );
     }
 
@@ -38,30 +33,6 @@ public final class ServiceSpecifications {
 
     public static Specification<Service> assignedTo(long userId) {
         return (root, query, cb) -> cb.equal(root.join("assignees").get("id"), userId);
-    }
-
-    public static Specification<Service> orderedByNearestStart(LocalDate oldestCurrent) {
-        return (root, query, cb) -> {
-            if (isCount(query.getResultType()))
-                return null;
-
-            Path<LocalDate> expected = root.get("expectedStartDate");
-            Path<LocalTime> time = root.get("expectedStartTime");
-            var current = cb.greaterThanOrEqualTo(expected, oldestCurrent);
-
-            query.orderBy(
-                    cb.asc(cb.selectCase().when(cb.isNull(expected), 2).when(current, 0).otherwise(1)),
-                    cb.asc(cb.<LocalDate>selectCase().when(current, expected).otherwise(cb.nullLiteral(LocalDate.class))),
-                    cb.desc(expected),
-                    cb.asc(time),
-                    cb.desc(root.get("id"))
-            );
-            return null;
-        };
-    }
-
-    private static boolean isCount(Class<?> resultType) {
-        return Long.class.equals(resultType) || long.class.equals(resultType);
     }
 
     private static Specification<Service> text(String q) {
@@ -95,20 +66,5 @@ public final class ServiceSpecifications {
 
     private static Specification<Service> to(String field, LocalDate date) {
         return (root, query, cb) -> date == null ? null : cb.lessThanOrEqualTo(root.get(field), date);
-    }
-
-    private static Specification<Service> orderedByExpectedStart() {
-        return (root, query, cb) -> {
-            if (isCount(query.getResultType()))
-                return null;
-
-            Path<LocalDate> expected = root.get("expectedStartDate");
-            query.orderBy(
-                    cb.asc(cb.selectCase().when(cb.isNull(expected), 1).otherwise(0)),
-                    cb.asc(expected),
-                    cb.desc(root.get("id"))
-            );
-            return null;
-        };
     }
 }

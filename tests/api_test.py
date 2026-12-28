@@ -140,13 +140,6 @@ def has_id(body, wanted):
     return any(row.get("id") == wanted for row in items(body))
 
 
-def assert_expected_start_order(rows):
-    dates = [row.get("expectedStartDate") for row in rows]
-    filled = [d for d in dates if d]
-    if dates[:len(filled)] != filled or filled != sorted(filled):
-        raise AssertionError("services not ordered by expected start (nulls last): %r" % dates)
-
-
 # --------------------------------------------------------------------------
 # the steps
 # --------------------------------------------------------------------------
@@ -539,17 +532,17 @@ def _(api, ctx):
 def _(api, ctx):
     need(ctx, "admin_access", "client_id", "address_id")
     status, body = api.call("POST", "/api/service/open",
-                            {"os": ctx["service_os"], "expectedStartDate": "2030-01-15",
+                            {"os": ctx["service_os"],
                              "client": {"id": ctx["client_id"], "addressId": ctx["address_id"]}},
                             token=ctx["admin_access"])
     expect(status, 200, body)
-    for key, value in (("os", ctx["service_os"]), ("expectedStartDate", "2030-01-15"), ("address", TEST_ADDRESS),
+    for key, value in (("os", ctx["service_os"]), ("address", TEST_ADDRESS),
                        ("clientName", ctx["client_name"]), ("clientId", ctx["client_id"]),
                        ("addressId", ctx["address_id"])):
         if body.get(key) != value:
             raise AssertionError("%s not saved: %r" % (key, body.get(key)))
-    if "title" in body or "description" in body:
-        raise AssertionError("title and description should be gone: %r" % (body,))
+    if any(key in body for key in ("title", "description", "expectedStartDate", "expectedEndDate")):
+        raise AssertionError("removed fields are still answered: %r" % (body,))
     ctx["service_id"] = body["id"]
     return "opened os %s, id %s" % (ctx["service_os"], body["id"])
 
@@ -671,59 +664,12 @@ def _(api, ctx):
     return "long windows and all=true work"
 
 
-@step("a service has an expected start and end, with times")
-def _(api, ctx):
-    need(ctx, "admin_access", "service_id")
-    keys = ("expectedStartDate", "expectedStartTime", "expectedEndDate", "expectedEndTime")
-
-    def period(row):
-        return tuple(row.get(key) for key in keys)
-
-    def open_service(*values):
-        return api.call("POST", "/api/service/open", dict(zip(keys, values), os=ctx["service_os"] + 2),
-                        token=ctx["admin_access"])
-
-    day, after = "2030-01-15", "2030-01-20"
-    for values in ((None, "08:00:00", None, None), (None, None, day, None), (day, None, None, "18:00:00"),
-                   (after, None, day, None), (day, "08:00:00", day, "08:00:00"), (day, "18:00:00", day, "08:00:00")):
-        status, body = open_service(*values)
-        expect_error(status, body, 400, "INVALID_EXPECTED_PERIOD")
-    status, body = open_service(day, "25:00", None, None)
-    expect_error(status, body, 400, "MALFORMED_BODY")
-
-    for values in ((None,) * 4, (day, None, None, None), (day, None, day, None), (day, "08:00:00", day, None),
-                   (day, "18:00:00", after, "08:00:00")):
-        status, body = open_service(*values)
-        expect(status, 200, body)
-        if period(body) != values:
-            raise AssertionError("expected %r, got %r" % (values, period(body)))
-        status, body = api.call("DELETE", "/api/service/%s" % body["id"], token=ctx["admin_access"])
-        expect(status, 204, body)
-
-    path = "/api/service/update/%s" % ctx["service_id"]
-    status, body = api.call("POST", path, {"expectedStartTime": "08:30:00", "expectedEndDate": "2030-03-01",
-                                           "expectedEndTime": "17:00:00"}, token=ctx["admin_access"])
-    expect(status, 200, body)
-    wanted = (day, "08:30:00", "2030-03-01", "17:00:00")
-    if period(body) != wanted:
-        raise AssertionError("expected %r, got %r" % (wanted, period(body)))
-    status, body = api.call("POST", path, {"expectedStartDate": "2030-03-02"}, token=ctx["admin_access"])
-    expect_error(status, body, 400, "INVALID_EXPECTED_PERIOD")
-    status, body = api.call("GET", "/api/service/%s" % ctx["service_id"], token=ctx["admin_access"])
-    expect(status, 200, body)
-    if period(body) != wanted:
-        raise AssertionError("a refused update changed the service: %r" % (period(body),))
-    return "saved, kept and validated"
-
-
 @step("update a service")
 def _(api, ctx):
     need(ctx, "admin_access", "service_id", "client_id", "second_address_id")
     path = "/api/service/update/%s" % ctx["service_id"]
-    status, body = api.call("POST", path, {"expectedStartDate": "2030-02-01"}, token=ctx["admin_access"])
+    status, body = api.call("POST", path, {"os": ctx["service_os"]}, token=ctx["admin_access"])
     expect(status, 200, body)
-    if body.get("expectedStartDate") != "2030-02-01":
-        raise AssertionError("expected start did not change: %r" % (body,))
     if body.get("clientId") != ctx["client_id"] or body.get("address") != TEST_ADDRESS:
         raise AssertionError("client and address should be kept when not sent: %r" % (body,))
 
@@ -739,43 +685,60 @@ def _(api, ctx):
     if body.get("addressId") != ctx["second_address_id"] or body["address"].get("street") != "Rua B":
         raise AssertionError("address not replaced: %r" % (body,))
 
-    status, body = api.call("GET", "/api/service?all=true&expectedStart=2030-02-01&expectedEnd=2030-02-01",
-                            token=ctx["admin_access"])
-    expect(status, 200, body)
-    if not has_id(body, ctx["service_id"]):
-        raise AssertionError("expected start range did not find the service")
-    status, body = api.call("GET", "/api/service?all=true&expectedStart=2030-02-02", token=ctx["admin_access"])
-    expect(status, 200, body)
-    if has_id(body, ctx["service_id"]):
-        raise AssertionError("service listed outside its expected start range")
-
     status, body = api.call("GET", "/api/service?all=true&size=50", token=ctx["admin_access"])
     expect(status, 200, body)
-    assert_expected_start_order(items(body))
-    return "client, address and expected start updated"
+    ids = [row["id"] for row in items(body)]
+    if ids != sorted(ids, reverse=True):
+        raise AssertionError("services not listed newest first: %r" % ids)
+    return "client and address updated"
+
+
+def new_task(api, ctx, description, **fields):
+    body = {"serviceId": ctx["service_id"], "description": description,
+            "expectedStart": "2030-01-15T08:00", "expectedEnd": "2030-01-15T12:00"}
+    body.update(fields)
+    return api.call("POST", "/api/task/create", body, token=ctx["admin_access"])
 
 
 @step("create tasks and get them back")
 def _(api, ctx):
     need(ctx, "admin_access", "service_id")
-    status, body = api.call("POST", "/api/task/create",
-                            {"serviceId": ctx["service_id"],
-                             "tasks": [{"description": "first task"}, {"description": "second task"}]},
-                            token=ctx["admin_access"])
-    expect(status, 200, body)
-    if not isinstance(body, list) or [t.get("description") for t in body] != ["first task", "second task"]:
-        raise AssertionError("expected the two created tasks, got %r" % (body,))
-    ctx["task_id"], ctx["spare_task_id"] = body[0]["id"], body[1]["id"]
-    return "ids %s, %s" % (ctx["task_id"], ctx["spare_task_id"])
+    created = []
+    for description in ("first task", "second task"):
+        status, body = new_task(api, ctx, description)
+        expect(status, 200, body)
+        if body.get("description") != description or body.get("assignees") != [] \
+                or not body.get("expectedStart", "").startswith("2030-01-15T08:00") \
+                or not body.get("expectedEnd", "").startswith("2030-01-15T12:00") \
+                or body.get("serviceOs") != ctx["service_os"]:
+            raise AssertionError("expected the created task, got %r" % (body,))
+        created.append(body["id"])
+    ctx["task_id"], ctx["spare_task_id"] = created
+    return "ids %s, %s" % tuple(created)
 
 
-@step("reject a blank task description")
+@step("reject a blank description or an invalid period")
 def _(api, ctx):
-    need(ctx, "admin_access", "service_id")
-    status, body = api.call("POST", "/api/task/create",
-                            {"serviceId": ctx["service_id"], "tasks": [{"description": "ok"}, {"description": "  "}]},
+    need(ctx, "admin_access", "service_id", "task_id")
+    status, body = new_task(api, ctx, "  ")
+    expect_error(status, body, 400, "TASK_DESCRIPTION_EMPTY")
+    for fields in ({"expectedStart": None}, {"expectedEnd": None}, {"expectedEnd": "2030-01-15T08:00"},
+                   {"expectedEnd": "2030-01-14T12:00"}):
+        status, body = new_task(api, ctx, "x", **fields)
+        expect_error(status, body, 400, "INVALID_EXPECTED_PERIOD")
+    status, body = api.call("POST", "/api/task/update/%s" % ctx["task_id"], {"expectedStart": "2030-02-01T08:00"},
                             token=ctx["admin_access"])
-    return expect_error(status, body, 400, "TASK_DESCRIPTION_EMPTY")
+    return expect_error(status, body, 400, "INVALID_EXPECTED_PERIOD")
+
+
+@step("only people on the service can be assigned to its tasks")
+def _(api, ctx):
+    need(ctx, "admin_access", "service_id", "task_id", "worker_id")
+    status, body = new_task(api, ctx, "x", userIds=[ctx["worker_id"]])
+    expect_error(status, body, 409, "USER_NOT_ON_SERVICE")
+    status, body = api.call("POST", "/api/task/update/%s" % ctx["task_id"], {"userIds": [ctx["worker_id"]]},
+                            token=ctx["admin_access"])
+    return expect_error(status, body, 409, "USER_NOT_ON_SERVICE")
 
 
 @step("edit a task")
@@ -863,43 +826,60 @@ def _(api, ctx):
     if has_id(body, ctx["service_id"]):
         raise AssertionError("a search that matches nothing still listed the service")
 
-    expected = service.get("expectedStartDate")
-    status, body = api.call("GET", "/api/service/self?closed=false&expectedStart=%s&expectedEnd=%s" % (expected, expected),
-                            token=ctx["worker_access"])
-    expect(status, 200, body)
-    if not has_id(body, ctx["service_id"]):
-        raise AssertionError("expected start range did not find the service")
-    assert_expected_start_order(items(body))
-    return "found by client, OS and expected start"
+    return "found by client and OS"
 
 
-@step("a worker's services: nearest expected start first, with a day of grace")
+@step("assign the worker to a task and filter by them")
 def _(api, ctx):
-    need(ctx, "admin_access", "worker_access", "worker_id")
-    today = datetime.now(timezone(timedelta(hours=-3))).date()
+    need(ctx, "admin_access", "task_id", "worker_id", "admin_id", "service_id")
+
+    def listed(query):
+        status, body = api.call("GET", "/api/task?" + query, token=ctx["admin_access"])
+        expect(status, 200, body)
+        return has_id(body, ctx["task_id"])
+
+    status, body = api.call("POST", "/api/task/update/%s" % ctx["task_id"], {"userIds": [ctx["worker_id"]]},
+                            token=ctx["admin_access"])
+    expect(status, 200, body)
+    if [user.get("id") for user in body.get("assignees", [])] != [ctx["worker_id"]]:
+        raise AssertionError("worker not assigned: %r" % (body,))
+    if body.get("description") != "first task, edited" or not body["expectedStart"].startswith("2030-01-15T08:00"):
+        raise AssertionError("fields that were not sent changed: %r" % (body,))
+    if not listed("userId=%s" % ctx["worker_id"]) or not listed("serviceId=%s&userId=%s" % (ctx["service_id"], ctx["worker_id"])):
+        raise AssertionError("the filter by user did not find the task")
+    if listed("serviceId=%s&userId=%s" % (ctx["service_id"], ctx["admin_id"])):
+        raise AssertionError("the task was listed for someone not assigned to it")
+    return "assigned and filtered"
+
+
+@step("a worker's agenda: own pending tasks, nearest start first, with a day of grace")
+def _(api, ctx):
+    need(ctx, "admin_access", "worker_access", "worker_id", "service_id")
+    now = datetime.now(timezone(timedelta(hours=-3))).replace(tzinfo=None, second=0, microsecond=0)
     created = {}
     try:
-        for days in (None, -30, 9, -2, 0, -1, 2):
-            start = None if days is None else (today + timedelta(days=days)).isoformat()
-            status, body = api.call("POST", "/api/service/open",
-                                    {"os": ctx["service_os"] + 5, "expectedStartDate": start}, token=ctx["admin_access"])
+        for hours in (-720, 216, -30, 1, -20, 48):
+            start = now + timedelta(hours=hours)
+            status, body = new_task(api, ctx, "agenda", expectedStart=start.isoformat(),
+                                    expectedEnd=(start + timedelta(hours=1)).isoformat(), userIds=[ctx["worker_id"]])
             expect(status, 200, body)
-            created[body["id"]] = days
-            status, body = api.call("POST", "/api/service/assign/%s" % body["id"], {"userIds": [ctx["worker_id"]]},
-                                    token=ctx["admin_access"])
-            expect(status, 200, body)
-        order = []
-        for page in range(4):
-            status, body = api.call("GET", "/api/service/self?closed=false&size=2&page=%d&os=%s" % (page, ctx["service_os"] + 5),
-                                    token=ctx["worker_access"])
-            expect(status, 200, body)
-            order += [created[row["id"]] for row in items(body)]
-        if order != [-1, 0, 2, 9, -2, -30, None]:
+            created[body["id"]] = hours
+        status, other = new_task(api, ctx, "someone else's")
+        expect(status, 200, other)
+        created[other["id"]] = None
+        status, body = api.call("GET", "/api/task/self?done=false&serviceClosed=false", token=ctx["worker_access"])
+        expect(status, 200, body)
+        order = [created[row["id"]] for row in body if row["id"] in created]
+        if order != [-20, 1, 48, 216, -30, -720]:
             raise AssertionError("unexpected order: %r" % (order,))
+        status, body = api.call("GET", "/api/task/self?serviceId=%s" % ctx["service_id"], token=ctx["worker_access"])
+        expect(status, 200, body)
+        if not has_id(body, other["id"]):
+            raise AssertionError("the service should show every task to its workers")
     finally:
-        for service_id in created:
-            api.call("DELETE", "/api/service/%s" % service_id, token=ctx["admin_access"])
-    return "yesterday, today, future, then older, then undated"
+        for task_id in created:
+            api.call("DELETE", "/api/task/%s" % task_id, token=ctx["admin_access"])
+    return "last 24 hours, future, then older; the whole service with serviceId"
 
 
 @step("no open shift before opening one")
@@ -987,6 +967,35 @@ def _(api, ctx):
     if not task or not task.get("done") or task.get("completionShiftId") != ctx["shift_id"]:
         raise AssertionError("expected the task done by the shift, got %r" % (task,))
     return "done by shift %s" % ctx["shift_id"]
+
+
+@step("only an assigned worker completes a task, and only while the service is open")
+def _(api, ctx):
+    need(ctx, "admin_access", "worker_access", "task_id", "shift_id", "service_id", "worker_id")
+    status, other = new_task(api, ctx, "not mine")
+    expect(status, 200, other)
+    path = "/api/task/self/%s/done" % other["id"]
+    try:
+        status, body = api.call("POST", path, token=ctx["worker_access"])
+        expect_error(status, body, 403, "TASK_NOT_ASSIGNED")
+        status, body = api.call("POST", "/api/task/self/done", {"taskIds": [ctx["task_id"], other["id"]]},
+                                token=ctx["worker_access"])
+        expect_error(status, body, 403, "TASK_NOT_ASSIGNED")
+        status, body = api.call("POST", "/api/task/update/%s" % other["id"], {"userIds": [ctx["worker_id"]]},
+                                token=ctx["admin_access"])
+        expect(status, 200, body)
+        status, body = api.call("POST", "/api/service/close/%s" % ctx["service_id"], token=ctx["admin_access"])
+        expect(status, 200, body)
+        try:
+            status, body = api.call("POST", path, token=ctx["worker_access"])
+            expect_error(status, body, 409, "SERVICE_CLOSED")
+        finally:
+            api.call("POST", "/api/service/reopen/%s" % ctx["service_id"], token=ctx["admin_access"])
+        status, body = api.call("POST", path, token=ctx["worker_access"])
+        expect(status, 200, body)
+    finally:
+        api.call("DELETE", "/api/task/%s" % other["id"], token=ctx["admin_access"])
+    return "refused when not assigned or closed"
 
 
 @step("list my own shifts")
@@ -1541,7 +1550,13 @@ def _(api, ctx):
                             {"userIds": [ctx["worker_id"]]}, token=ctx["admin_access"])
     expect(status, 200, body)
     status, body = api.call("GET", "/api/service/self/%s" % ctx["service_id"], token=ctx["worker_access"])
-    return "unassigned; the worker now gets " + expect_error(status, body, 404, "SERVICE_NOT_FOUND")
+    expect_error(status, body, 404, "SERVICE_NOT_FOUND")
+    status, tasks = api.call("GET", "/api/task?serviceId=%s&done=false&userId=%s" % (ctx["service_id"], ctx["worker_id"]),
+                             token=ctx["admin_access"])
+    expect(status, 200, tasks)
+    if tasks:
+        raise AssertionError("pending tasks still list the unassigned worker: %r" % (tasks,))
+    return "unassigned, also from pending tasks; the worker now gets " + expect_error(status, body, 404, "SERVICE_NOT_FOUND")
 
 
 @step("close the service")

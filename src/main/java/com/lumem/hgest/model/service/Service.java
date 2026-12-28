@@ -27,12 +27,6 @@ public class Service {
 
     private boolean closed;
 
-    private LocalDate expectedStartDate;
-    private LocalTime expectedStartTime;
-
-    private LocalDate expectedEndDate;
-    private LocalTime expectedEndTime;
-
     @Embedded
     @AttributeOverrides({
             @AttributeOverride(name = "street", column = @Column(name = "address_street")),
@@ -129,38 +123,6 @@ public class Service {
 
     public void setClosed(boolean closed) {
         this.closed = closed;
-    }
-
-    public LocalDate getExpectedStartDate() {
-        return expectedStartDate;
-    }
-
-    public void setExpectedStartDate(LocalDate expectedStartDate) {
-        this.expectedStartDate = expectedStartDate;
-    }
-
-    public LocalTime getExpectedStartTime() {
-        return expectedStartTime;
-    }
-
-    public void setExpectedStartTime(LocalTime expectedStartTime) {
-        this.expectedStartTime = expectedStartTime;
-    }
-
-    public LocalDate getExpectedEndDate() {
-        return expectedEndDate;
-    }
-
-    public void setExpectedEndDate(LocalDate expectedEndDate) {
-        this.expectedEndDate = expectedEndDate;
-    }
-
-    public LocalTime getExpectedEndTime() {
-        return expectedEndTime;
-    }
-
-    public void setExpectedEndTime(LocalTime expectedEndTime) {
-        this.expectedEndTime = expectedEndTime;
     }
 
     public Address getAddress() {

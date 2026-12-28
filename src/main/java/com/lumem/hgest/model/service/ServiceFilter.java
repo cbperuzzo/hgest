@@ -8,7 +8,5 @@ public record ServiceFilter(
         Boolean closed,
         LocalDate startDate,
         LocalDate endDate,
-        LocalDate expectedStart,
-        LocalDate expectedEnd,
         Boolean all
 ) { }

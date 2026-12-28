@@ -2,7 +2,12 @@ package com.lumem.hgest.model.task;
 
 import com.lumem.hgest.model.service.Service;
 import com.lumem.hgest.model.shift.Shift;
+import com.lumem.hgest.model.user.StoredUser;
 import jakarta.persistence.*;
+
+import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 @Entity
 public class Task {
@@ -13,6 +18,16 @@ public class Task {
     private boolean done;
 
     private String description;
+
+    private LocalDateTime expectedStart;
+    private LocalDateTime expectedEnd;
+
+    @ManyToMany(fetch = FetchType.LAZY)
+    @JoinTable(
+            name = "task_assignment",
+            joinColumns = @JoinColumn(name = "task_id"),
+            inverseJoinColumns = @JoinColumn(name = "user_id"))
+    private Set<StoredUser> assignees = new LinkedHashSet<>();
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "service_id",nullable = false)
@@ -47,6 +62,34 @@ public class Task {
 
     public void setDescription(String description) {
         this.description = description;
+    }
+
+    public LocalDateTime getExpectedStart() {
+        return expectedStart;
+    }
+
+    public void setExpectedStart(LocalDateTime expectedStart) {
+        this.expectedStart = expectedStart;
+    }
+
+    public LocalDateTime getExpectedEnd() {
+        return expectedEnd;
+    }
+
+    public void setExpectedEnd(LocalDateTime expectedEnd) {
+        this.expectedEnd = expectedEnd;
+    }
+
+    public Set<StoredUser> getAssignees() {
+        return assignees;
+    }
+
+    public void setAssignees(Set<StoredUser> assignees) {
+        this.assignees = assignees;
+    }
+
+    public boolean isAssignedTo(long userId) {
+        return assignees.stream().anyMatch(user -> user.getId() == userId);
     }
 
     public Service getService() {

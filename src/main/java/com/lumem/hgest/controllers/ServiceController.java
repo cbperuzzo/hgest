@@ -10,11 +10,13 @@ import com.lumem.hgest.model.service.ServiceDTO;
 import com.lumem.hgest.model.service.ServiceFilter;
 import com.lumem.hgest.model.shift.Shift;
 import com.lumem.hgest.model.shift.ShiftPhoto;
+import com.lumem.hgest.model.task.Task;
 import com.lumem.hgest.model.user.StoredUser;
 import com.lumem.hgest.repository.ServiceCompletionRequestRepository;
 import com.lumem.hgest.repository.ServiceRepository;
 import com.lumem.hgest.repository.ShiftRepository;
 import com.lumem.hgest.repository.StoredUserRepository;
+import com.lumem.hgest.repository.TaskRepository;
 import com.lumem.hgest.repository.spec.ServiceSpecifications;
 import com.lumem.hgest.storage.PhotoStorage;
 import com.lumem.hgest.web.AfterCommit;
@@ -26,6 +28,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -46,14 +49,16 @@ public class ServiceController {
     private final ServiceRepository serviceRepository;
     private final StoredUserRepository storedUserRepository;
     private final ShiftRepository shiftRepository;
+    private final TaskRepository taskRepository;
     private final ServiceCompletionRequestRepository completionRequestRepository;
     private final PhotoStorage photoStorage;
     private final ClientRegistry clientRegistry;
 
-    public ServiceController(ServiceRepository serviceRepository, StoredUserRepository storedUserRepository, ShiftRepository shiftRepository, ServiceCompletionRequestRepository completionRequestRepository, PhotoStorage photoStorage, ClientRegistry clientRegistry) {
+    public ServiceController(ServiceRepository serviceRepository, StoredUserRepository storedUserRepository, ShiftRepository shiftRepository, TaskRepository taskRepository, ServiceCompletionRequestRepository completionRequestRepository, PhotoStorage photoStorage, ClientRegistry clientRegistry) {
         this.serviceRepository = serviceRepository;
         this.storedUserRepository = storedUserRepository;
         this.shiftRepository = shiftRepository;
+        this.taskRepository = taskRepository;
         this.completionRequestRepository = completionRequestRepository;
         this.photoStorage = photoStorage;
         this.clientRegistry = clientRegistry;
@@ -66,7 +71,6 @@ public class ServiceController {
         service.setOpenTime(LocalTime.now());
         service.setClosed(false);
         service.setOs(request.os);
-        applyExpectedPeriod(service, request.expectedStartDate(), request.expectedStartTime(), request.expectedEndDate(), request.expectedEndTime());
         applyClient(service, request.client());
 
         return new ServiceDTO(serviceRepository.save(service));
@@ -115,7 +119,6 @@ public class ServiceController {
         if (request.os() != null)
             service.setOs(request.os());
 
-        applyExpectedPeriod(service, request.expectedStartDate(), request.expectedStartTime(), request.expectedEndDate(), request.expectedEndTime());
         applyClient(service, request.client());
 
         return new ServiceDTO(serviceRepository.save(service));
@@ -154,7 +157,7 @@ public class ServiceController {
     }
 
     @GetMapping("")
-    public Page<ServiceDTO> list(ServiceFilter filter, @PageableDefault(size = 5) Pageable pageable){
+    public Page<ServiceDTO> list(ServiceFilter filter, @PageableDefault(size = 5, sort = "id", direction = Sort.Direction.DESC) Pageable pageable){
 
         return serviceRepository
                 .findAll(ServiceSpecifications.matching(filter)
@@ -205,6 +208,9 @@ public class ServiceController {
 
         found.forEach(service.getAssignees()::remove);
 
+        for (Task task : taskRepository.findByServiceIdAndDoneFalse(service.getId()))
+            found.forEach(task.getAssignees()::remove);
+
         serviceRepository.save(service);
 
         return ResponseEntity.ok().build();
@@ -238,42 +244,6 @@ public class ServiceController {
         }
 
         return found;
-    }
-
-    private static void applyExpectedPeriod(
-            Service service,
-            @Nullable LocalDate startDate,
-            @Nullable LocalTime startTime,
-            @Nullable LocalDate endDate,
-            @Nullable LocalTime endTime
-    ){
-
-        if (startDate != null) service.setExpectedStartDate(startDate);
-        if (startTime != null) service.setExpectedStartTime(startTime);
-        if (endDate != null) service.setExpectedEndDate(endDate);
-        if (endTime != null) service.setExpectedEndTime(endTime);
-
-        if (!hasValidExpectedPeriod(service))
-            throw new ApiException(ErrorCode.INVALID_EXPECTED_PERIOD);
-    }
-
-    private static boolean hasValidExpectedPeriod(Service service){
-
-        LocalDate startDate = service.getExpectedStartDate();
-        LocalTime startTime = service.getExpectedStartTime();
-        LocalDate endDate = service.getExpectedEndDate();
-        LocalTime endTime = service.getExpectedEndTime();
-
-        if (startDate == null)
-            return startTime == null && endDate == null && endTime == null;
-
-        if (endDate == null)
-            return endTime == null;
-
-        if (startDate.equals(endDate) && startTime != null && endTime != null)
-            return endTime.isAfter(startTime);
-
-        return !endDate.isBefore(startDate);
     }
 
     private void applyClient(Service service, @Nullable ServiceClientRequest request){
@@ -310,10 +280,6 @@ public class ServiceController {
 
     public record OpenServiceRequest(
             @NotNull Long os,
-            @Nullable LocalDate expectedStartDate,
-            @Nullable LocalTime expectedStartTime,
-            @Nullable LocalDate expectedEndDate,
-            @Nullable LocalTime expectedEndTime,
             @Nullable @Valid ServiceClientRequest client
     ) {}
 
@@ -321,10 +287,6 @@ public class ServiceController {
 
     public record UpdateServiceRequest(
             @Nullable Long os,
-            @Nullable LocalDate expectedStartDate,
-            @Nullable LocalTime expectedStartTime,
-            @Nullable LocalDate expectedEndDate,
-            @Nullable LocalTime expectedEndTime,
             @Nullable @Valid ServiceClientRequest client
     ) {}
 
