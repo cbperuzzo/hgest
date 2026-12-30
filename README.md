@@ -106,8 +106,8 @@ Each resource has one list endpoint. Filters are optional query parameters and a
 | --- | --- | --- |
 | `GET /api/service` | SUPERVISOR+ | `q` (client or OS), `os`, `closed`, `startDate`, `endDate`, `all` |
 | `GET /api/service/self` | any user, only services assigned to them | the same, without `all` |
-| `GET /api/shift` | SUPERVISOR+ | `userId`, `userName` (part of the name), `serviceId`, `closed`, `start`, `end`, `all` |
-| `GET /api/shift/self` | any user, only their own shifts | `serviceId`, `closed`, `start`, `end` |
+| `GET /api/shift` | SUPERVISOR+ | `userId`, `userName` and `clientName` (part of the name), `serviceId`, `os`, `closed`, `start`, `startTime`, `end`, `endTime`, `all` |
+| `GET /api/shift/self` | any user, only their own shifts | the same, without `all` |
 | `GET /api/task` | SUPERVISOR+ | `serviceId`, `userId` (assigned to the task), at least one of them; `done`, `serviceClosed` |
 | `GET /api/task/self` | any user | the same; with `serviceId`, every task of that service (must be assigned to it), without it only the caller's tasks |
 | `GET /api/user` | SUPERVISOR+ | `name`, `serviceId` (users assigned to it) |
@@ -117,6 +117,9 @@ Each resource has one list endpoint. Filters are optional query parameters and a
 `GET /api/service` and `GET /api/shift` cover only the last month (by opening date) when no dates are sent;
 `all=true` lifts that. For shifts, a missing `end` means today and a missing `start` means one month before `end`.
 The `/self` lists have no default window.
+
+`start` and `end` compare the date the shift opened. `startTime` and `endTime` (`HH:mm`, seconds optional) narrow the
+first and the last day, both ends included; without the matching date they are ignored.
 
 `GET /api/shift/total` takes the same filters as `GET /api/shift` and answers the sum of the minutes of those shifts.
 

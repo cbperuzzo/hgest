@@ -1380,7 +1380,15 @@ def _(api, ctx):
         "&closed=true": [r for r in rows if r["closed"]],
         "&start=%s&end=%s" % (day, day): [r for r in rows if r["openDate"] == day],
         "&start=2099-01-01": [],
+        "&os=%s" % ctx["service_os"]: rows,
+        "&os=1": [],
+        "&clientName=" + urllib.parse.quote((rows[0]["serviceClientName"] or "")[1:].upper()): rows,
+        "&clientName=nobody-has-this": [],
     }
+    moment = lambda r: r["openDate"] + "T" + (r["openTime"] + ":00")[:8]
+    for time in ("00:00:00", rows[0]["openTime"][:5] + ":00", "23:59:59"):
+        checks["&start=%s&startTime=%s" % (day, time)] = [r for r in rows if moment(r) >= day + "T" + time]
+        checks["&end=%s&endTime=%s&start=2000-01-01" % (day, time)] = [r for r in rows if moment(r) <= day + "T" + time]
     for query, wanted in checks.items():
         status, body = api.call("GET", "/api/shift" + base + query, token=ctx["admin_access"])
         expect(status, 200, body)

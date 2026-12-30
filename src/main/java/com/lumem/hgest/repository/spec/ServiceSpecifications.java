@@ -2,6 +2,9 @@ package com.lumem.hgest.repository.spec;
 
 import com.lumem.hgest.model.service.Service;
 import com.lumem.hgest.model.service.ServiceFilter;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.JoinType;
 import org.springframework.data.jpa.domain.Specification;
 
@@ -35,6 +38,10 @@ public final class ServiceSpecifications {
         return (root, query, cb) -> cb.equal(root.join("assignees").get("id"), userId);
     }
 
+    static Expression<String> clientName(From<?, Service> service, CriteriaBuilder cb) {
+        return cb.coalesce(service.join("client", JoinType.LEFT).<String>get("name"), service.<String>get("clientName"));
+    }
+
     private static Specification<Service> text(String q) {
         return (root, query, cb) -> {
             if (q == null || q.isBlank())
@@ -42,9 +49,7 @@ public final class ServiceSpecifications {
 
             String text = q.trim();
             String pattern = LikePattern.contains(text);
-            var client = root.join("client", JoinType.LEFT);
-            var name = cb.coalesce(client.get("name"), root.get("clientName"));
-            var byName = cb.like(cb.lower(name.as(String.class)), pattern, LikePattern.ESCAPE);
+            var byName = cb.like(cb.lower(clientName(root, cb)), pattern, LikePattern.ESCAPE);
 
             return text.matches("\\d{1,18}")
                     ? cb.or(byName, cb.equal(root.get("os"), Long.parseLong(text)))
