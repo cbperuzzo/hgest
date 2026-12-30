@@ -27,7 +27,7 @@ details (for example which ids were not found). The status follows the kind of e
 | 403 | logged in, not allowed | `NOT_ASSIGNED`, `TASK_NOT_ASSIGNED`, `SHIFT_NOT_OWNED`, `NO_AUTHORITY`, `ROLE_NOT_ALLOWED`, `FORBIDDEN` |
 | 404 | does not exist (or the caller may not see it) | `SERVICE_NOT_FOUND`, `SHIFT_NOT_FOUND`, `TASK_NOT_FOUND`, `USER_NOT_FOUND`, `REQUEST_NOT_FOUND`, `CLIENT_NOT_FOUND`, `ADDRESS_NOT_FOUND`, `PHOTO_NOT_FOUND` |
 | 405 | wrong HTTP method | `METHOD_NOT_ALLOWED` |
-| 409 | the current state doesn't allow it | `SHIFT_ALREADY_OPEN`, `SERVICE_CLOSED`, `SERVICE_NOT_CLOSED`, `SHIFT_CLOSED`, `ALREADY_REVIEWED`, `NO_OPEN_SHIFT`, `OPEN_SHIFT_ON_OTHER_SERVICE`, `PHOTO_LIMIT_REACHED`, `USER_INACTIVE`, `USER_NOT_ON_SERVICE`, `USER_HAS_OPEN_SHIFT`, `USER_NAME_TAKEN`, `EMAIL_TAKEN`, `DOCUMENT_TAKEN`, `CLIENT_IN_USE`, `ADDRESS_IN_USE`, `CONFLICT` |
+| 409 | the current state doesn't allow it | `SHIFT_ALREADY_OPEN`, `SERVICE_CLOSED`, `SERVICE_NOT_CLOSED`, `SHIFT_CLOSED`, `ALREADY_REVIEWED`, `NO_OPEN_SHIFT`, `OPEN_SHIFT_ON_OTHER_SERVICE`, `PHOTO_LIMIT_REACHED`, `USER_INACTIVE`, `USER_HAS_OPEN_SHIFT`, `USER_NAME_TAKEN`, `EMAIL_TAKEN`, `DOCUMENT_TAKEN`, `CLIENT_IN_USE`, `ADDRESS_IN_USE`, `CONFLICT` |
 | 502 / 503 | photo storage failed / is not configured | `PHOTO_STORE_FAILED`, `PHOTO_STORAGE_UNAVAILABLE` |
 
 `GET /api/shift/self/open` answers 404 with no body when there is no open shift: that is a normal answer, not an error.
@@ -57,11 +57,11 @@ answering their old `clientName` and `address` text, with `clientId` null, until
 ## Tasks
 
 Each task has a description, an expected start and end (both required, the end after the start) and any number of
-assigned users, who must already be assigned to its service.
+assigned users. Assigning someone to a task also assigns them to its service.
 
 | Endpoint | Who | Body |
 | --- | --- | --- |
-| `POST /api/task/create` | SUPERVISOR+ | `{ serviceId, description, expectedStart, expectedEnd, userIds }`, one task per request, `userIds` optional |
+| `POST /api/task/create` | SUPERVISOR+ | `{ serviceId, description, expectedStart, expectedEnd, userIds }`, one task per request, at least one user |
 | `POST /api/task/update/{id}` | SUPERVISOR+ | same without `serviceId`; a missing field keeps its value, `userIds: []` clears the users |
 | `DELETE /api/task/{id}` | SUPERVISOR+ | |
 | `POST /api/task/self/{id}/done`, `/undone` | users assigned to the task | |
@@ -73,6 +73,10 @@ neither, nor users, until they are edited.
 Marking a task done needs an open shift on its service and the service not closed; a completion request under analysis
 doesn't get in the way. Marking a done task again keeps the first completion. Unassigning a user from a service also
 takes them off its pending tasks.
+
+## User names
+
+Login accepts the user name or the e-mail, both in any case. Two users can't have names that differ only by case.
 
 ## Shift photos
 

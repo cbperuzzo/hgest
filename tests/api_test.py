@@ -288,6 +288,13 @@ def _(api, ctx):
     need(ctx, "admin_access", "worker_id")
     status, body = api.call("PATCH", "/api/user/update/%s" % ctx["worker_id"],
                             {"name": ctx["admin_user"]}, token=ctx["admin_access"])
+    expect_error(status, body, 409, "USER_NAME_TAKEN")
+    status, body = api.call("PATCH", "/api/user/update/%s" % ctx["worker_id"],
+                            {"name": ctx["admin_user"].swapcase()}, token=ctx["admin_access"])
+    expect_error(status, body, 409, "USER_NAME_TAKEN")
+    status, body = api.call("POST", "/api/user/create",
+                            {"name": ctx["worker_user"].swapcase(), "password": ctx["worker_password"], "role": "WORKER"},
+                            token=ctx["admin_access"])
     return expect_error(status, body, 409, "USER_NAME_TAKEN")
 
 
@@ -296,6 +303,29 @@ def _(api, ctx):
     need(ctx, "worker_id")
     ctx["worker_access"], ctx["worker_refresh"] = login(api, ctx["worker_user"], ctx["worker_password"])
     return "worker session established"
+
+
+@step("log in with the user name, in any case")
+def _(api, ctx):
+    need(ctx, "worker_access")
+    for name in (ctx["worker_user"].upper(), ctx["worker_user"].lower(), ctx["worker_user"].swapcase()):
+        login(api, name, ctx["worker_password"])
+    status, body = api.call("POST", "/api/auth/login/remember",
+                            {"alias": ctx["worker_user"].upper(), "password": "definitely-not-the-password"})
+    expect(status, 401, body)
+    return "logged in as %s" % ctx["worker_user"].upper()
+
+
+@step("change only the case of a user name")
+def _(api, ctx):
+    need(ctx, "admin_access", "worker_id")
+    for name in (ctx["worker_user"].upper(), ctx["worker_user"]):
+        status, body = api.call("PATCH", "/api/user/update/%s" % ctx["worker_id"], {"name": name},
+                                token=ctx["admin_access"])
+        expect(status, 200, body)
+        if body.get("userName") != name:
+            raise AssertionError("expected %r, got %r" % (name, body))
+    return "renamed and back"
 
 
 @step("reject an @ in a user name")
@@ -695,19 +725,20 @@ def _(api, ctx):
 
 def new_task(api, ctx, description, **fields):
     body = {"serviceId": ctx["service_id"], "description": description,
-            "expectedStart": "2030-01-15T08:00", "expectedEnd": "2030-01-15T12:00"}
+            "expectedStart": "2030-01-15T08:00", "expectedEnd": "2030-01-15T12:00",
+            "userIds": [ctx["admin_id"]]}
     body.update(fields)
     return api.call("POST", "/api/task/create", body, token=ctx["admin_access"])
 
 
 @step("create tasks and get them back")
 def _(api, ctx):
-    need(ctx, "admin_access", "service_id")
+    need(ctx, "admin_access", "service_id", "admin_id")
     created = []
     for description in ("first task", "second task"):
         status, body = new_task(api, ctx, description)
         expect(status, 200, body)
-        if body.get("description") != description or body.get("assignees") != [] \
+        if body.get("description") != description or [user["id"] for user in body.get("assignees", [])] != [ctx["admin_id"]] \
                 or not body.get("expectedStart", "").startswith("2030-01-15T08:00") \
                 or not body.get("expectedEnd", "").startswith("2030-01-15T12:00") \
                 or body.get("serviceOs") != ctx["service_os"]:
@@ -731,14 +762,23 @@ def _(api, ctx):
     return expect_error(status, body, 400, "INVALID_EXPECTED_PERIOD")
 
 
-@step("only people on the service can be assigned to its tasks")
+@step("a new task needs at least one user")
 def _(api, ctx):
-    need(ctx, "admin_access", "service_id", "task_id", "worker_id")
-    status, body = new_task(api, ctx, "x", userIds=[ctx["worker_id"]])
-    expect_error(status, body, 409, "USER_NOT_ON_SERVICE")
-    status, body = api.call("POST", "/api/task/update/%s" % ctx["task_id"], {"userIds": [ctx["worker_id"]]},
+    need(ctx, "admin_access", "service_id", "admin_id")
+    for user_ids in ([], None):
+        status, body = new_task(api, ctx, "x", userIds=user_ids)
+        expect_error(status, body, 400, "NO_USERS")
+    return "refused with NO_USERS"
+
+
+@step("reject an unknown user on a task")
+def _(api, ctx):
+    need(ctx, "admin_access", "service_id", "task_id")
+    status, body = new_task(api, ctx, "x", userIds=[999999999])
+    expect_error(status, body, 404, "USER_NOT_FOUND")
+    status, body = api.call("POST", "/api/task/update/%s" % ctx["task_id"], {"userIds": [999999999]},
                             token=ctx["admin_access"])
-    return expect_error(status, body, 409, "USER_NOT_ON_SERVICE")
+    return expect_error(status, body, 404, "USER_NOT_FOUND")
 
 
 @step("edit a task")
@@ -781,17 +821,34 @@ def _(api, ctx):
     return expect_error(status, body, 403, "NOT_ASSIGNED")
 
 
-@step("assign the worker to the service")
+@step("assigning a worker to a task also assigns them to its service")
 def _(api, ctx):
-    need(ctx, "admin_access", "service_id", "worker_id")
-    status, body = api.call("POST", "/api/service/assign/%s" % ctx["service_id"],
+    need(ctx, "admin_access", "service_id", "worker_id", "task_id")
+
+    def on_service():
+        status, body = api.call("GET", "/api/user?serviceId=%s" % ctx["service_id"], token=ctx["admin_access"])
+        expect(status, 200, body)
+        return has_id(body, ctx["worker_id"])
+
+    if on_service():
+        raise AssertionError("the worker was on the service before the task")
+    status, created = new_task(api, ctx, "brings the worker in", userIds=[ctx["worker_id"]])
+    expect(status, 200, created)
+    if not on_service():
+        raise AssertionError("creating the task did not assign the worker to the service")
+    status, body = api.call("POST", "/api/service/unassign/%s" % ctx["service_id"],
                             {"userIds": [ctx["worker_id"]]}, token=ctx["admin_access"])
     expect(status, 200, body)
-    status, body = api.call("GET", "/api/user?serviceId=%s" % ctx["service_id"], token=ctx["admin_access"])
+    if on_service():
+        raise AssertionError("the worker is still on the service")
+    status, body = api.call("DELETE", "/api/task/%s" % created["id"], token=ctx["admin_access"])
+    expect(status, 204, body)
+    status, body = api.call("POST", "/api/task/update/%s" % ctx["task_id"], {"userIds": [ctx["worker_id"]]},
+                            token=ctx["admin_access"])
     expect(status, 200, body)
-    if not has_id(body, ctx["worker_id"]):
-        raise AssertionError("worker not among the assignees")
-    return "assigned"
+    if not on_service():
+        raise AssertionError("editing the task did not assign the worker to the service")
+    return "on the service by creating and by editing"
 
 
 @step("an assigned worker reads the service")
@@ -1556,7 +1613,7 @@ def _(api, ctx):
     expect(status, 200, tasks)
     if tasks:
         raise AssertionError("pending tasks still list the unassigned worker: %r" % (tasks,))
-    return "unassigned, also from pending tasks; the worker now gets " + expect_error(status, body, 404, "SERVICE_NOT_FOUND")
+    return "unassigned, also from pending tasks"
 
 
 @step("close the service")

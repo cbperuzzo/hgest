@@ -6,6 +6,7 @@ import com.lumem.hgest.model.task.TaskDTO;
 import com.lumem.hgest.model.task.TaskFilter;
 import com.lumem.hgest.model.user.StoredUser;
 import com.lumem.hgest.repository.ServiceRepository;
+import com.lumem.hgest.repository.StoredUserRepository;
 import com.lumem.hgest.repository.TaskRepository;
 import com.lumem.hgest.repository.spec.TaskSpecifications;
 import com.lumem.hgest.web.error.ApiException;
@@ -21,13 +22,9 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.function.Function;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 @RestController
 @RequestMapping("api/task")
@@ -37,10 +34,12 @@ public class TaskController {
 
     private final TaskRepository taskRepository;
     private final ServiceRepository serviceRepository;
+    private final StoredUserRepository storedUserRepository;
 
-    public TaskController(TaskRepository taskRepository, ServiceRepository serviceRepository) {
+    public TaskController(TaskRepository taskRepository, ServiceRepository serviceRepository, StoredUserRepository storedUserRepository) {
         this.taskRepository = taskRepository;
         this.serviceRepository = serviceRepository;
+        this.storedUserRepository = storedUserRepository;
     }
 
     @PostMapping("/create")
@@ -54,6 +53,9 @@ public class TaskController {
 
         if (request.description() == null || request.description().isBlank())
             throw new ApiException(ErrorCode.TASK_DESCRIPTION_EMPTY);
+
+        if (request.userIds() == null || request.userIds().isEmpty())
+            throw new ApiException(ErrorCode.NO_USERS);
 
         Task task = new Task();
         task.setService(service);
@@ -122,7 +124,7 @@ public class TaskController {
         task.setExpectedEnd(end);
     }
 
-    private static void applyAssignees(Task task, @Nullable List<Long> userIds){
+    private void applyAssignees(Task task, @Nullable List<Long> userIds){
 
         if (userIds == null)
             return;
@@ -130,29 +132,29 @@ public class TaskController {
         if (userIds.contains(null))
             throw new ApiException(ErrorCode.INVALID_ID, "user ids cannot be null");
 
-        Map<Long, StoredUser> team = Stream.concat(task.getService().getAssignees().stream(), task.getAssignees().stream())
-                .collect(Collectors.toMap(StoredUser::getId, Function.identity(), (a, b) -> a));
+        List<Long> added = userIds.stream().distinct().filter(id -> !task.isAssignedTo(id)).toList();
+        List<StoredUser> found = storedUserRepository.findAllById(added);
 
-        String outsiders = userIds.stream()
-                .filter(id -> !team.containsKey(id))
-                .map(String::valueOf)
-                .collect(Collectors.joining(", "));
+        if (found.size() != added.size()) {
+            Set<Long> foundIds = found.stream().map(StoredUser::getId).collect(Collectors.toSet());
 
-        if (!outsiders.isEmpty())
-            throw new ApiException(ErrorCode.USER_NOT_ON_SERVICE, "not assigned to the service: " + outsiders);
+            throw new ApiException(ErrorCode.USER_NOT_FOUND, "no such user: " + added.stream()
+                    .filter(id -> !foundIds.contains(id))
+                    .map(String::valueOf)
+                    .collect(Collectors.joining(", ")));
+        }
 
-        Set<StoredUser> wanted = userIds.stream().map(team::get).collect(Collectors.toCollection(LinkedHashSet::new));
-
-        String inactive = wanted.stream()
-                .filter(user -> !user.isActive() && !task.isAssignedTo(user.getId()))
+        String inactive = found.stream()
+                .filter(user -> !user.isActive())
                 .map(StoredUser::getUserName)
                 .collect(Collectors.joining(", "));
 
         if (!inactive.isEmpty())
             throw new ApiException(ErrorCode.USER_INACTIVE, "inactive user: " + inactive);
 
-        task.getAssignees().retainAll(wanted);
-        task.getAssignees().addAll(wanted);
+        task.getAssignees().removeIf(user -> !userIds.contains(user.getId()));
+        task.getAssignees().addAll(found);
+        task.getService().getAssignees().addAll(found);
     }
 
     public record CreateTaskRequest(

@@ -59,7 +59,7 @@ public class UserController {
         if (request.name().isEmpty() || request.password().isEmpty())
             throw new ApiException(ErrorCode.REQUIRED_FIELDS);
 
-        if (storedUserRepository.existsByUserName(request.name()))
+        if (storedUserRepository.existsByUserNameIgnoreCase(request.name()))
             throw new ApiException(ErrorCode.USER_NAME_TAKEN);
 
         if (request.name().contains("@"))
@@ -104,7 +104,7 @@ public class UserController {
 
         if (request.name() != null  && !request.name().isEmpty()) {
 
-            if (!request.name().equals(target.getUserName()) && storedUserRepository.existsByUserName(request.name()))
+            if (!request.name().equals(target.getUserName()) && storedUserRepository.existsByUserNameIgnoreCaseAndIdNot(request.name(), target.getId()))
                 throw new ApiException(ErrorCode.USER_NAME_TAKEN);
 
             target.setUserName(request.name());

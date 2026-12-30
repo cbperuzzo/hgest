@@ -49,7 +49,7 @@ public class SelfUserController {
         boolean dirty = false;
         if (request.name() != null && !request.name().isEmpty()) {
 
-            if (!request.name().equals(user.getUserName()) && storedUserRepository.existsByUserName(request.name()))
+            if (!request.name().equals(user.getUserName()) && storedUserRepository.existsByUserNameIgnoreCaseAndIdNot(request.name(), id))
                 throw new ApiException(ErrorCode.USER_NAME_TAKEN);
 
             user.setUserName(request.name());
