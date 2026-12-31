@@ -12,7 +12,7 @@ import java.util.List;
 public interface TaskRepository extends JpaRepository<Task, Long>, JpaSpecificationExecutor<Task> {
 
     @Override
-    @EntityGraph(attributePaths = {"assignees", "service", "service.client", "service.clientAddress"})
+    @EntityGraph(attributePaths = {"assignees", "service", "service.bundle", "service.bundle.client", "service.bundle.clientAddress"})
     List<Task> findAll(Specification<Task> spec, Sort sort);
 
     List<Task> findByCompletionShiftId(long shiftId);

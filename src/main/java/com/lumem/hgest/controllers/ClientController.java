@@ -9,7 +9,7 @@ import com.lumem.hgest.model.client.ClientRegistry;
 import com.lumem.hgest.model.client.ClientRequest;
 import com.lumem.hgest.model.service.AddressDTO;
 import com.lumem.hgest.repository.ClientRepository;
-import com.lumem.hgest.repository.ServiceRepository;
+import com.lumem.hgest.repository.ServiceBundleRepository;
 import com.lumem.hgest.repository.spec.ClientSpecifications;
 import com.lumem.hgest.web.error.ApiException;
 import com.lumem.hgest.web.error.ErrorCode;
@@ -31,12 +31,12 @@ import org.springframework.web.bind.annotation.*;
 public class ClientController {
 
     private final ClientRepository clientRepository;
-    private final ServiceRepository serviceRepository;
+    private final ServiceBundleRepository bundleRepository;
     private final ClientRegistry clientRegistry;
 
-    public ClientController(ClientRepository clientRepository, ServiceRepository serviceRepository, ClientRegistry clientRegistry) {
+    public ClientController(ClientRepository clientRepository, ServiceBundleRepository bundleRepository, ClientRegistry clientRegistry) {
         this.clientRepository = clientRepository;
-        this.serviceRepository = serviceRepository;
+        this.bundleRepository = bundleRepository;
         this.clientRegistry = clientRegistry;
     }
 
@@ -76,7 +76,7 @@ public class ClientController {
 
         Client client = clientRegistry.find(id);
 
-        if (serviceRepository.existsByClientId(id))
+        if (bundleRepository.existsByClientId(id))
             throw new ApiException(ErrorCode.CLIENT_IN_USE);
 
         clientRepository.delete(client);
@@ -109,7 +109,7 @@ public class ClientController {
         Client client = clientRegistry.find(id);
         ClientAddress address = clientRegistry.findAddress(client, addressId);
 
-        if (serviceRepository.existsByClientAddressId(addressId))
+        if (bundleRepository.existsByClientAddressId(addressId))
             throw new ApiException(ErrorCode.ADDRESS_IN_USE);
 
         client.getAddresses().remove(address);

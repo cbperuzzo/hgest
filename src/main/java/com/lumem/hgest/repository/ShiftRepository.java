@@ -19,7 +19,7 @@ import java.util.Optional;
 public interface ShiftRepository extends JpaRepository<Shift, Long>, JpaSpecificationExecutor<Shift> {
 
     @Override
-    @EntityGraph(attributePaths = {"storedUser", "service", "service.client"})
+    @EntityGraph(attributePaths = {"storedUser", "service", "service.bundle", "service.bundle.client"})
     Page<Shift> findAll(Specification<Shift> spec, Pageable pageable);
 
     @Query("""

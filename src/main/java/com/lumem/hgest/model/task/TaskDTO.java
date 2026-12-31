@@ -9,13 +9,16 @@ import java.util.List;
 
 public record TaskDTO(
         long id,
+        int serialNumber,
         boolean done,
         String description,
         LocalDateTime expectedStart,
         LocalDateTime expectedEnd,
         List<Assignee> assignees,
         long serviceId,
-        long serviceOs,
+        int bundleSerial,
+        int serviceSerial,
+        String serviceDescription,
         String serviceClientName,
         AddressDTO serviceAddress,
         Long completionShiftId
@@ -26,6 +29,7 @@ public record TaskDTO(
     public TaskDTO(Task task) {
         this(
                 task.getId(),
+                task.getSerialNumber(),
                 task.isDone(),
                 task.getDescription(),
                 task.getExpectedStart(),
@@ -35,9 +39,11 @@ public record TaskDTO(
                         .map(user -> new Assignee(user.getId(), user.getUserName()))
                         .toList(),
                 task.getService().getId(),
-                task.getService().getOs(),
-                task.getService().getClientName(),
-                AddressDTO.of(task.getService().getAddress()),
+                task.getService().getBundle().getSerialNumber(),
+                task.getService().getSerialNumber(),
+                task.getService().getDescription(),
+                task.getService().getBundle().getClient().getName(),
+                AddressDTO.of(task.getService().getBundle().getAddress()),
                 task.getCompletionShift() == null ? null : task.getCompletionShift().getId()
         );
     }

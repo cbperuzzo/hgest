@@ -4,7 +4,8 @@ import java.time.LocalDate;
 
 public record ServiceFilter(
         String q,
-        Long os,
+        Long bundleId,
+        Integer bundleSerial,
         Boolean closed,
         LocalDate startDate,
         LocalDate endDate,

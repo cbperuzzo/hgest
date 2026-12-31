@@ -1,35 +1,49 @@
 package com.lumem.hgest.model.service;
 
+import com.lumem.hgest.model.bundle.ServiceBundle;
+
 import java.time.LocalDate;
 import java.time.LocalTime;
 
 public record ServiceDTO(
         long id,
-        long os,
+        int serialNumber,
+        String description,
         LocalDate openDate,
         LocalTime openTime,
         LocalDate closeDate,
         LocalTime closeTime,
         boolean closed,
-        AddressDTO address,
+        Integer nextTaskSerial,
+        long bundleId,
+        int bundleSerial,
+        boolean bundleClosed,
+        long clientId,
         String clientName,
-        Long clientId,
-        Long addressId
+        AddressDTO address
 ) {
 
     public ServiceDTO(Service service) {
+        this(service, service.getBundle());
+    }
+
+    private ServiceDTO(Service service, ServiceBundle bundle) {
         this(
                 service.getId(),
-                service.getOs(),
+                service.getSerialNumber(),
+                service.getDescription(),
                 service.getOpenDate(),
                 service.getOpenTime(),
                 service.getCloseDate(),
                 service.getCloseTime(),
                 service.isClosed(),
-                AddressDTO.of(service.getAddress()),
-                service.getClientName(),
-                service.getClient() == null ? null : service.getClient().getId(),
-                service.getClientAddress() == null ? null : service.getClientAddress().getId()
+                service.getNextTaskSerial(),
+                bundle.getId(),
+                bundle.getSerialNumber(),
+                bundle.isClosed(),
+                bundle.getClient().getId(),
+                bundle.getClient().getName(),
+                AddressDTO.of(bundle.getAddress())
         );
     }
 }

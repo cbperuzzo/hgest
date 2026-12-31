@@ -10,10 +10,13 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 @Entity
+@Table(uniqueConstraints = @UniqueConstraint(name = "task_serial_unique", columnNames = {"service_id", "serial_number"}))
 public class Task {
     @Id
     @GeneratedValue
     private long id;
+
+    private int serialNumber;
 
     private boolean done;
 
@@ -96,8 +99,13 @@ public class Task {
         return service;
     }
 
-    public void setService(Service service) {
+    public void placeIn(Service service) {
         this.service = service;
+        this.serialNumber = service.takeNextTaskSerial();
+    }
+
+    public int getSerialNumber() {
+        return serialNumber;
     }
 
     public Shift getCompletionShift() {

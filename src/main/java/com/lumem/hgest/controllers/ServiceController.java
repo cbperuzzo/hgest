@@ -1,10 +1,6 @@
 package com.lumem.hgest.controllers;
 
-import com.lumem.hgest.model.client.Client;
-import com.lumem.hgest.model.client.ClientAddress;
-import com.lumem.hgest.model.client.ClientRegistry;
-import com.lumem.hgest.model.client.ClientRequest;
-import com.lumem.hgest.model.service.AddressDTO;
+import com.lumem.hgest.model.bundle.ServiceBundle;
 import com.lumem.hgest.model.service.Service;
 import com.lumem.hgest.model.service.ServiceDTO;
 import com.lumem.hgest.model.service.ServiceFilter;
@@ -12,6 +8,7 @@ import com.lumem.hgest.model.shift.Shift;
 import com.lumem.hgest.model.shift.ShiftPhoto;
 import com.lumem.hgest.model.task.Task;
 import com.lumem.hgest.model.user.StoredUser;
+import com.lumem.hgest.repository.ServiceBundleRepository;
 import com.lumem.hgest.repository.ServiceCompletionRequestRepository;
 import com.lumem.hgest.repository.ServiceRepository;
 import com.lumem.hgest.repository.ShiftRepository;
@@ -26,6 +23,7 @@ import jakarta.annotation.Nullable;
 import jakarta.transaction.Transactional;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -52,26 +50,33 @@ public class ServiceController {
     private final TaskRepository taskRepository;
     private final ServiceCompletionRequestRepository completionRequestRepository;
     private final PhotoStorage photoStorage;
-    private final ClientRegistry clientRegistry;
+    private final ServiceBundleRepository bundleRepository;
 
-    public ServiceController(ServiceRepository serviceRepository, StoredUserRepository storedUserRepository, ShiftRepository shiftRepository, TaskRepository taskRepository, ServiceCompletionRequestRepository completionRequestRepository, PhotoStorage photoStorage, ClientRegistry clientRegistry) {
+    public ServiceController(ServiceRepository serviceRepository, StoredUserRepository storedUserRepository, ShiftRepository shiftRepository, TaskRepository taskRepository, ServiceCompletionRequestRepository completionRequestRepository, PhotoStorage photoStorage, ServiceBundleRepository bundleRepository) {
         this.serviceRepository = serviceRepository;
         this.storedUserRepository = storedUserRepository;
         this.shiftRepository = shiftRepository;
         this.taskRepository = taskRepository;
         this.completionRequestRepository = completionRequestRepository;
         this.photoStorage = photoStorage;
-        this.clientRegistry = clientRegistry;
+        this.bundleRepository = bundleRepository;
     }
 
     @PostMapping("/open")
     public ServiceDTO openService(@Valid @RequestBody OpenServiceRequest request){
+
+        String description = description(request.description());
+        ServiceBundle bundle = openBundle(request.bundleId());
+
+        if (bundle.getNextServiceSerial() == null)
+            throw new ApiException(ErrorCode.SERIAL_LIMIT_REACHED);
+
         Service service = new Service();
+        service.placeIn(bundle);
+        service.setDescription(description);
         service.setOpenDate(LocalDate.now());
         service.setOpenTime(LocalTime.now());
         service.setClosed(false);
-        service.setOs(request.os);
-        applyClient(service, request.client());
 
         return new ServiceDTO(serviceRepository.save(service));
     }
@@ -101,6 +106,8 @@ public class ServiceController {
         if (!service.isClosed())
             throw new ApiException(ErrorCode.SERVICE_NOT_CLOSED);
 
+        openBundle(service.getBundle().getId());
+
         service.setClosed(false);
         service.setCloseDate(null);
         service.setCloseTime(null);
@@ -116,10 +123,7 @@ public class ServiceController {
 
         Service service = find(id);
 
-        if (request.os() != null)
-            service.setOs(request.os());
-
-        applyClient(service, request.client());
+        service.setDescription(description(request.description()));
 
         return new ServiceDTO(serviceRepository.save(service));
     }
@@ -216,6 +220,17 @@ public class ServiceController {
         return ResponseEntity.ok().build();
     }
 
+    private ServiceBundle openBundle(long id){
+
+        ServiceBundle bundle = bundleRepository.findForUpdate(id)
+                .orElseThrow(() -> new ApiException(ErrorCode.BUNDLE_NOT_FOUND));
+
+        if (bundle.isClosed())
+            throw new ApiException(ErrorCode.BUNDLE_CLOSED);
+
+        return bundle;
+    }
+
     private Service find(Long id){
         return serviceRepository.findById(id)
                 .orElseThrow(() -> new ApiException(ErrorCode.SERVICE_NOT_FOUND));
@@ -246,48 +261,18 @@ public class ServiceController {
         return found;
     }
 
-    private void applyClient(Service service, @Nullable ServiceClientRequest request){
+    private static String description(@Nullable String text){
 
-        if (request == null)
-            return;
+        if (text == null || text.isBlank())
+            throw new ApiException(ErrorCode.SERVICE_DESCRIPTION_EMPTY);
 
-        if ((request.id() == null) == (request.create() == null))
-            throw new ApiException(ErrorCode.VALIDATION_FAILED, "send either client.id or client.create");
-
-        if (request.addressId() != null && request.createAddress() != null)
-            throw new ApiException(ErrorCode.VALIDATION_FAILED, "send either client.addressId or client.createAddress");
-
-        Client client = request.id() != null
-                ? clientRegistry.find(request.id())
-                : clientRegistry.create(request.create());
-
-        ClientAddress address = null;
-
-        if (request.addressId() != null)
-            address = clientRegistry.findAddress(client, request.addressId());
-        else if (request.createAddress() != null)
-            address = clientRegistry.addAddress(client, request.createAddress());
-
-        service.setClient(client, address);
+        return text.trim();
     }
 
-    public record ServiceClientRequest(
-            @Nullable Long id,
-            @Nullable @Valid ClientRequest create,
-            @Nullable Long addressId,
-            @Nullable @Valid AddressDTO createAddress
-    ) {}
-
-    public record OpenServiceRequest(
-            @NotNull Long os,
-            @Nullable @Valid ServiceClientRequest client
-    ) {}
+    public record OpenServiceRequest(@NotNull Long bundleId, @Size(max = 255) String description) {}
 
     public record AssignUsersRequest(@NotNull List<Long> userIds) {}
 
-    public record UpdateServiceRequest(
-            @Nullable Long os,
-            @Nullable @Valid ServiceClientRequest client
-    ) {}
+    public record UpdateServiceRequest(@Size(max = 255) String description) {}
 
 }

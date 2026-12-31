@@ -22,6 +22,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 
 DEFAULT_BASE = "http://localhost:8080"
@@ -558,65 +559,241 @@ def _(api, ctx):
     return "refused"
 
 
-@step("open a service")
+@step("create a bundle")
 def _(api, ctx):
     need(ctx, "admin_access", "client_id", "address_id")
-    status, body = api.call("POST", "/api/service/open",
-                            {"os": ctx["service_os"],
+    status, body = api.call("POST", "/api/service-bundle/create",
+                            {"serialNumber": ctx["bundle_serial"],
                              "client": {"id": ctx["client_id"], "addressId": ctx["address_id"]}},
                             token=ctx["admin_access"])
     expect(status, 200, body)
-    for key, value in (("os", ctx["service_os"]), ("address", TEST_ADDRESS),
+    for key, value in (("serialNumber", ctx["bundle_serial"]), ("address", TEST_ADDRESS),
                        ("clientName", ctx["client_name"]), ("clientId", ctx["client_id"]),
-                       ("addressId", ctx["address_id"])):
+                       ("addressId", ctx["address_id"]), ("closed", False), ("nextServiceSerial", 1)):
         if body.get(key) != value:
             raise AssertionError("%s not saved: %r" % (key, body.get(key)))
-    if any(key in body for key in ("title", "description", "expectedStartDate", "expectedEndDate")):
-        raise AssertionError("removed fields are still answered: %r" % (body,))
-    ctx["service_id"] = body["id"]
-    return "opened os %s, id %s" % (ctx["service_os"], body["id"])
+    ctx["bundle_id"] = body["id"]
+    return "bundle %s, id %s" % (ctx["bundle_serial"], body["id"])
 
 
-@step("register a client and an address while opening a service")
+@step("bundle data is validated")
 def _(api, ctx):
-    need(ctx, "admin_access", "client_id", "address_id")
+    need(ctx, "admin_access", "worker_access", "bundle_id", "client_id", "address_id")
 
-    def open_service(client):
-        return api.call("POST", "/api/service/open", {"os": ctx["service_os"] + 1, "client": client},
+    def create(serial, client):
+        return api.call("POST", "/api/service-bundle/create", {"serialNumber": serial, "client": client},
                         token=ctx["admin_access"])
 
-    name = "fly_" + ctx["client_name"]
-    status, first = open_service({"create": {"name": name}, "createAddress": TEST_ADDRESS})
-    expect(status, 200, first)
-    if first.get("clientName") != name or first.get("address") != TEST_ADDRESS:
-        raise AssertionError("client not registered: %r" % (first,))
-    status, second = open_service({"id": first["clientId"], "createAddress": {"street": "Rua Nova"}})
-    expect(status, 200, second)
-    status, body = api.call("GET", "/api/client/%s" % first["clientId"], token=ctx["admin_access"])
-    expect(status, 200, body)
-    if len(body["addresses"]) != 2:
-        raise AssertionError("expected 2 addresses, got %r" % (body,))
-
+    known = {"id": ctx["client_id"]}
+    for serial in (None, 0, -1, 100000):
+        expect_error(*create(serial, known), 400, "INVALID_BUNDLE_SERIAL")
+    expect_error(*create(ctx["bundle_serial"], known), 409, "BUNDLE_SERIAL_TAKEN")
+    other = ctx["bundle_serial"] + 1
     for client, code, wanted in (
-            ({"id": first["clientId"], "addressId": ctx["address_id"]}, "ADDRESS_NOT_FOUND", 404),
+            (None, "VALIDATION_FAILED", 400),
             ({"id": 99999999}, "CLIENT_NOT_FOUND", 404),
+            ({"id": ctx["client_id"], "addressId": 99999999}, "ADDRESS_NOT_FOUND", 404),
             ({"addressId": ctx["address_id"]}, "VALIDATION_FAILED", 400),
             ({"id": ctx["client_id"], "create": {"name": "x"}}, "VALIDATION_FAILED", 400),
             ({"create": {"name": ""}}, "VALIDATION_FAILED", 400)):
-        status, body = open_service(client)
-        expect_error(status, body, wanted, code)
+        expect_error(*create(other, client), wanted, code)
+    status, body = api.call("GET", "/api/service-bundle/99999999", token=ctx["admin_access"])
+    expect_error(status, body, 404, "BUNDLE_NOT_FOUND")
+    for method, path in (("GET", ""), ("GET", "/%s" % ctx["bundle_id"]), ("POST", "/close/%s" % ctx["bundle_id"])):
+        denied(*api.call(method, "/api/service-bundle" + path, token=ctx["worker_access"]))
+    return "serial, client and role checked"
 
-    status, body = api.call("DELETE", "/api/client/%s/address/%s" % (first["clientId"], first["addressId"]),
-                            token=ctx["admin_access"])
+
+@step("register a client and an address while creating a bundle")
+def _(api, ctx):
+    need(ctx, "admin_access", "client_id")
+    name = "fly_" + ctx["client_name"]
+    status, first = api.call("POST", "/api/service-bundle/create",
+                             {"serialNumber": ctx["bundle_serial"] + 1,
+                              "client": {"create": {"name": name}, "createAddress": TEST_ADDRESS}},
+                             token=ctx["admin_access"])
+    expect(status, 200, first)
+    if first.get("clientName") != name or first.get("address") != TEST_ADDRESS:
+        raise AssertionError("client not registered: %r" % (first,))
+    path = "/api/client/%s" % first["clientId"]
+    status, body = api.call("DELETE", "%s/address/%s" % (path, first["addressId"]), token=ctx["admin_access"])
     expect_error(status, body, 409, "ADDRESS_IN_USE")
-    status, body = api.call("DELETE", "/api/client/%s" % first["clientId"], token=ctx["admin_access"])
+    status, body = api.call("DELETE", path, token=ctx["admin_access"])
     expect_error(status, body, 409, "CLIENT_IN_USE")
-    for service in (first, second):
-        status, body = api.call("DELETE", "/api/service/%s" % service["id"], token=ctx["admin_access"])
-        expect(status, 204, body)
-    status, body = api.call("DELETE", "/api/client/%s" % first["clientId"], token=ctx["admin_access"])
+    status, body = api.call("DELETE", "/api/service-bundle/%s" % first["id"], token=ctx["admin_access"])
+    expect(status, 204, body)
+    status, body = api.call("DELETE", path, token=ctx["admin_access"])
     expect(status, 204, body)
     return "registered on the fly; in-use client and address are protected"
+
+
+@step("update a bundle")
+def _(api, ctx):
+    need(ctx, "admin_access", "bundle_id", "client_id", "second_address_id", "address_id")
+
+    def update(fields):
+        status, body = api.call("POST", "/api/service-bundle/update/%s" % ctx["bundle_id"], fields, token=ctx["admin_access"])
+        expect(status, 200, body)
+        return body
+
+    body = update({"serialNumber": ctx["bundle_serial"] + 2})
+    if body["serialNumber"] != ctx["bundle_serial"] + 2 or body["address"] != TEST_ADDRESS:
+        raise AssertionError("only the serial number should change: %r" % (body,))
+    body = update({"serialNumber": ctx["bundle_serial"], "client": {"id": ctx["client_id"]}})
+    if body["address"] is not None:
+        raise AssertionError("address should be cleared: %r" % (body,))
+    body = update({"client": {"id": ctx["client_id"], "addressId": ctx["second_address_id"]}})
+    if body["addressId"] != ctx["second_address_id"] or body["address"].get("street") != "Rua B":
+        raise AssertionError("address not replaced: %r" % (body,))
+    update({"client": {"id": ctx["client_id"], "addressId": ctx["address_id"]}})
+    return "serial number, client and address"
+
+
+@step("search bundles")
+def _(api, ctx):
+    need(ctx, "admin_access", "bundle_id")
+    for query, wanted in (("q=" + ctx["client_name"].upper(), True), ("q=%s" % ctx["bundle_serial"], True),
+                          ("q=%05d" % ctx["bundle_serial"], True), ("serialNumber=%s" % ctx["bundle_serial"], True),
+                          ("closed=false", True), ("closed=true", False), ("q=nobody-has-this", False)):
+        status, body = api.call("GET", "/api/service-bundle?size=100&" + query, token=ctx["admin_access"])
+        expect(status, 200, body)
+        if has_id(body, ctx["bundle_id"]) != wanted:
+            raise AssertionError("wrong answer for %r" % query)
+    return "by client, serial number and status"
+
+
+def new_service(api, ctx, description="test service", bundle_id=None):
+    return api.call("POST", "/api/service/open",
+                    {"bundleId": bundle_id or ctx["bundle_id"], "description": description},
+                    token=ctx["admin_access"])
+
+
+@step("open a service")
+def _(api, ctx):
+    need(ctx, "admin_access", "bundle_id")
+    status, body = new_service(api, ctx, "  first test service ")
+    expect(status, 200, body)
+    for key, value in (("serialNumber", 1), ("description", "first test service"), ("nextTaskSerial", 1),
+                       ("bundleId", ctx["bundle_id"]), ("bundleSerial", ctx["bundle_serial"]), ("bundleClosed", False),
+                       ("clientId", ctx["client_id"]), ("clientName", ctx["client_name"]), ("address", TEST_ADDRESS)):
+        if body.get(key) != value:
+            raise AssertionError("%s: expected %r, got %r" % (key, value, body.get(key)))
+    if "os" in body:
+        raise AssertionError("removed fields are still answered: %r" % (body,))
+    ctx["service_id"] = body["id"]
+    expect_error(*new_service(api, ctx, "  "), 400, "SERVICE_DESCRIPTION_EMPTY")
+    expect_error(*new_service(api, ctx, None), 400, "SERVICE_DESCRIPTION_EMPTY")
+    expect_error(*new_service(api, ctx, "x" * 256), 400, "VALIDATION_FAILED")
+    expect_error(*new_service(api, ctx, bundle_id=99999999), 404, "BUNDLE_NOT_FOUND")
+    status, body = api.call("POST", "/api/service/open", {"description": "x"}, token=ctx["admin_access"])
+    expect_error(status, body, 400, "VALIDATION_FAILED")
+    return "service 1 of bundle %s, id %s" % (ctx["bundle_serial"], ctx["service_id"])
+
+
+def temporary_bundle(api, ctx, offset):
+    status, body = api.call("POST", "/api/service-bundle/create",
+                            {"serialNumber": ctx["bundle_serial"] + offset, "client": {"id": ctx["client_id"]}},
+                            token=ctx["admin_access"])
+    expect(status, 200, body)
+    return body["id"]
+
+
+def delete_all(api, ctx, bundle_id, services):
+    for service in services:
+        api.call("DELETE", "/api/service/%s" % service, token=ctx["admin_access"])
+    status, body = api.call("DELETE", "/api/service-bundle/%s" % bundle_id, token=ctx["admin_access"])
+    expect(status, 204, body)
+
+
+def at_once(count, call):
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        answers = list(pool.map(call, range(count)))
+    for status, body in answers:
+        expect(status, 200, body)
+    return [body for _, body in answers]
+
+
+@step("serial numbers: in sequence, never repeated or reused")
+def _(api, ctx):
+    need(ctx, "admin_access", "client_id", "admin_id")
+    bundle = temporary_bundle(api, ctx, 3)
+    services = []
+
+    def preview(path, key):
+        status, body = api.call("GET", path, token=ctx["admin_access"])
+        expect(status, 200, body)
+        return body[key]
+
+    try:
+        created = at_once(20, lambda n: new_service(api, ctx, "at once %s" % n, bundle))
+        services += [body["id"] for body in created]
+        if sorted(body["serialNumber"] for body in created) != list(range(1, 21)):
+            raise AssertionError("wrong service serials: %r" % sorted(body["serialNumber"] for body in created))
+
+        last = next(body["id"] for body in created if body["serialNumber"] == 20)
+        status, body = api.call("DELETE", "/api/service/%s" % last, token=ctx["admin_access"])
+        expect(status, 204, body)
+        announced = preview("/api/service-bundle/%s" % bundle, "nextServiceSerial")
+        status, body = new_service(api, ctx, "after deleting", bundle)
+        expect(status, 200, body)
+        services.append(body["id"])
+        if (announced, body["serialNumber"]) != (21, 21):
+            raise AssertionError("announced %s, created %s, expected 21" % (announced, body["serialNumber"]))
+
+        tasks = at_once(20, lambda n: new_task(api, ctx, "at once %s" % n, serviceId=services[0]))
+        if sorted(body["serialNumber"] for body in tasks) != list(range(1, 21)):
+            raise AssertionError("wrong task serials: %r" % sorted(body["serialNumber"] for body in tasks))
+        status, body = new_task(api, ctx, "refused", serviceId=services[0], userIds=[999999999])
+        expect_error(status, body, 404, "USER_NOT_FOUND")
+        announced = preview("/api/service/%s" % services[0], "nextTaskSerial")
+        status, body = new_task(api, ctx, "next", serviceId=services[0])
+        expect(status, 200, body)
+        if (announced, body["serialNumber"]) != (21, 21):
+            raise AssertionError("announced %s, created %s, expected 21" % (announced, body["serialNumber"]))
+        status, body = new_task(api, ctx, "other service", serviceId=services[1])
+        expect(status, 200, body)
+        if body["serialNumber"] != 1:
+            raise AssertionError("each service should count its own tasks: %r" % (body,))
+    finally:
+        delete_all(api, ctx, bundle, services)
+    return "20 at once for services and tasks, previews match"
+
+
+@step("closing and reopening a bundle")
+def _(api, ctx):
+    need(ctx, "admin_access", "client_id")
+    bundle = temporary_bundle(api, ctx, 4)
+    services = []
+
+    def post(path):
+        return api.call("POST", path, token=ctx["admin_access"])
+
+    try:
+        for _ in range(2):
+            status, body = new_service(api, ctx, bundle_id=bundle)
+            expect(status, 200, body)
+            services.append(body["id"])
+        expect_error(*post("/api/service-bundle/reopen/%s" % bundle), 409, "BUNDLE_NOT_CLOSED")
+        expect(*post("/api/service/close/%s" % services[0])[:1], 200)
+        status, body = post("/api/service-bundle/close/%s" % bundle)
+        expect_error(status, body, 409, "BUNDLE_HAS_OPEN_SERVICES")
+        if not body["message"].endswith(": 002"):
+            raise AssertionError("expected the open service in the message: %r" % (body,))
+        expect(*post("/api/service/close/%s" % services[1])[:1], 200)
+        status, body = post("/api/service-bundle/close/%s" % bundle)
+        expect(status, 200, body)
+        if not body["closed"] or not body["closeDate"]:
+            raise AssertionError("not closed: %r" % (body,))
+        expect_error(*post("/api/service-bundle/close/%s" % bundle), 409, "BUNDLE_CLOSED")
+        expect_error(*new_service(api, ctx, bundle_id=bundle), 409, "BUNDLE_CLOSED")
+        expect_error(*post("/api/service/reopen/%s" % services[0]), 409, "BUNDLE_CLOSED")
+        status, body = api.call("DELETE", "/api/service-bundle/%s" % bundle, token=ctx["admin_access"])
+        expect_error(status, body, 409, "BUNDLE_IN_USE")
+        expect(*post("/api/service-bundle/reopen/%s" % bundle)[:1], 200)
+        expect(*post("/api/service/reopen/%s" % services[0])[:1], 200)
+    finally:
+        delete_all(api, ctx, bundle, services)
+    return "refused with open services; a closed bundle takes no service"
 
 
 @step("read the service by id")
@@ -626,17 +803,21 @@ def _(api, ctx):
     expect(status, 200, body)
     if body.get("closed") is not False:
         raise AssertionError("expected an open service, got closed=%r" % body.get("closed"))
-    return "open, os=%s" % body.get("os")
+    return "open, bundle %s" % body.get("bundleSerial")
 
 
-@step("filter services by os")
+@step("filter services by bundle")
 def _(api, ctx):
     need(ctx, "admin_access", "service_id")
-    status, body = api.call("GET", "/api/service?all=true&os=%s" % ctx["service_os"], token=ctx["admin_access"])
-    expect(status, 200, body)
-    if not any(row.get("id") == ctx["service_id"] for row in items(body)):
-        raise AssertionError("service not found by its exact os")
-    return "found it"
+    code = "%05d-001" % ctx["bundle_serial"]
+    for query, wanted in (("bundleId=%s" % ctx["bundle_id"], True), ("bundleSerial=%s" % ctx["bundle_serial"], True),
+                          ("bundleId=99999999", False), ("q=" + code, True), ("q=" + code[:-1] + "9", False),
+                          ("q=FIRST%20TEST", True)):
+        status, body = api.call("GET", "/api/service?all=true&size=100&" + query, token=ctx["admin_access"])
+        expect(status, 200, body)
+        if has_id(body, ctx["service_id"]) != wanted:
+            raise AssertionError("wrong answer for %r" % query)
+    return "by id, serial number, code and description"
 
 
 @step("list services with filters")
@@ -664,14 +845,14 @@ def _(api, ctx):
     return "q and closed apply together"
 
 
-@step("combined search: a numeric q also matches the os")
+@step("combined search: a numeric q also matches the bundle")
 def _(api, ctx):
     need(ctx, "admin_access", "service_id")
-    status, body = api.call("GET", "/api/service?q=%s" % ctx["service_os"], token=ctx["admin_access"])
+    status, body = api.call("GET", "/api/service?q=%s" % ctx["bundle_serial"], token=ctx["admin_access"])
     expect(status, 200, body)
     if not has_id(body, ctx["service_id"]):
-        raise AssertionError("service not found by its os through q")
-    return "found by os"
+        raise AssertionError("service not found by its bundle through q")
+    return "found by bundle"
 
 
 @step("combined search: windows longer than a month, and all=true")
@@ -696,31 +877,21 @@ def _(api, ctx):
 
 @step("update a service")
 def _(api, ctx):
-    need(ctx, "admin_access", "service_id", "client_id", "second_address_id")
+    need(ctx, "admin_access", "service_id", "bundle_id")
     path = "/api/service/update/%s" % ctx["service_id"]
-    status, body = api.call("POST", path, {"os": ctx["service_os"]}, token=ctx["admin_access"])
+    status, body = api.call("POST", path, {"description": "edited service"}, token=ctx["admin_access"])
     expect(status, 200, body)
-    if body.get("clientId") != ctx["client_id"] or body.get("address") != TEST_ADDRESS:
-        raise AssertionError("client and address should be kept when not sent: %r" % (body,))
-
-    status, body = api.call("POST", path, {"client": {"id": ctx["client_id"]}}, token=ctx["admin_access"])
-    expect(status, 200, body)
-    if body.get("address") is not None:
-        raise AssertionError("address should be cleared: %r" % (body,))
-
-    status, body = api.call("POST", path,
-                            {"client": {"id": ctx["client_id"], "addressId": ctx["second_address_id"]}},
-                            token=ctx["admin_access"])
-    expect(status, 200, body)
-    if body.get("addressId") != ctx["second_address_id"] or body["address"].get("street") != "Rua B":
-        raise AssertionError("address not replaced: %r" % (body,))
+    if body["description"] != "edited service" or body["serialNumber"] != 1 or body["bundleId"] != ctx["bundle_id"]:
+        raise AssertionError("only the description should change: %r" % (body,))
+    status, body = api.call("POST", path, {"description": " "}, token=ctx["admin_access"])
+    expect_error(status, body, 400, "SERVICE_DESCRIPTION_EMPTY")
 
     status, body = api.call("GET", "/api/service?all=true&size=50", token=ctx["admin_access"])
     expect(status, 200, body)
     ids = [row["id"] for row in items(body)]
     if ids != sorted(ids, reverse=True):
         raise AssertionError("services not listed newest first: %r" % ids)
-    return "client and address updated"
+    return "description updated"
 
 
 def new_task(api, ctx, description, **fields):
@@ -741,7 +912,9 @@ def _(api, ctx):
         if body.get("description") != description or [user["id"] for user in body.get("assignees", [])] != [ctx["admin_id"]] \
                 or not body.get("expectedStart", "").startswith("2030-01-15T08:00") \
                 or not body.get("expectedEnd", "").startswith("2030-01-15T12:00") \
-                or body.get("serviceOs") != ctx["service_os"]:
+                or (body.get("bundleSerial"), body.get("serviceSerial"), body.get("serviceDescription")) != \
+                (ctx["bundle_serial"], 1, "edited service") \
+                or body.get("serialNumber") != len(created) + 1:
             raise AssertionError("expected the created task, got %r" % (body,))
         created.append(body["id"])
     ctx["task_id"], ctx["spare_task_id"] = created
@@ -858,10 +1031,10 @@ def _(api, ctx):
     expect(status, 200, body)
     if body.get("id") != ctx["service_id"]:
         raise AssertionError("expected the service, got %r" % (body,))
-    return "got %s" % "os %s" % body.get("os")
+    return "got %s-%s" % (body.get("bundleSerial"), body.get("serialNumber"))
 
 
-@step("a worker searches their open services by client and OS")
+@step("a worker searches their open services by client and bundle")
 def _(api, ctx):
     need(ctx, "worker_access", "service_id")
     status, service = api.call("GET", "/api/service/self/%s" % ctx["service_id"], token=ctx["worker_access"])
@@ -870,7 +1043,7 @@ def _(api, ctx):
     if not client:
         raise AssertionError("the test service should have a client name by now")
 
-    for q in (client.upper(), str(service["os"])):
+    for q in (client.upper(), str(service["bundleSerial"])):
         status, body = api.call("GET", "/api/service/self?closed=false&q=%s" % urllib.parse.quote(q),
                                 token=ctx["worker_access"])
         expect(status, 200, body)
@@ -883,7 +1056,7 @@ def _(api, ctx):
     if has_id(body, ctx["service_id"]):
         raise AssertionError("a search that matches nothing still listed the service")
 
-    return "found by client and OS"
+    return "found by client and bundle"
 
 
 @step("assign the worker to a task and filter by them")
@@ -1380,8 +1553,9 @@ def _(api, ctx):
         "&closed=true": [r for r in rows if r["closed"]],
         "&start=%s&end=%s" % (day, day): [r for r in rows if r["openDate"] == day],
         "&start=2099-01-01": [],
-        "&os=%s" % ctx["service_os"]: rows,
-        "&os=1": [],
+        "&bundleSerial=%s" % ctx["bundle_serial"]: rows,
+        "&bundleId=%s" % ctx["bundle_id"]: rows,
+        "&bundleSerial=0": [],
         "&clientName=" + urllib.parse.quote((rows[0]["serviceClientName"] or "")[1:].upper()): rows,
         "&clientName=nobody-has-this": [],
     }
@@ -1668,9 +1842,11 @@ def _(api, ctx):
     expect_error(status, body, 404, "SERVICE_NOT_FOUND")
     status, body = api.call("GET", "/api/shift/%s" % ctx["shift_id"], token=ctx["admin_access"])
     expect_error(status, body, 404, "SHIFT_NOT_FOUND")
+    status, body = api.call("DELETE", "/api/service-bundle/%s" % ctx["bundle_id"], token=ctx["admin_access"])
+    expect(status, 204, body)
     status, body = api.call("DELETE", "/api/client/%s" % ctx["client_id"], token=ctx["admin_access"])
     expect(status, 204, body)
-    return "service and its shifts gone, then its client"
+    return "service and its shifts gone, then its bundle and client"
 
 
 # --------------------------------------------------------------------------
@@ -1686,7 +1862,7 @@ def new_context(user, password):
         "worker_user": "test_worker_" + suffix,
         "worker_password": "worker_pw_" + suffix,
         "client_name": "test_client_" + suffix,
-        "service_os": int(suffix[-6:]),
+        "bundle_serial": 1 + int(suffix) % 99990,
         "shift_description": "opened by the test suite",
         "today": date.today().isoformat(),
     }

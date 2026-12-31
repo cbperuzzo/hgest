@@ -1,11 +1,11 @@
 package com.lumem.hgest.model.service;
 
-import com.lumem.hgest.model.client.Client;
-import com.lumem.hgest.model.client.ClientAddress;
+import com.lumem.hgest.model.bundle.ServiceBundle;
 import com.lumem.hgest.model.shift.Shift;
 import com.lumem.hgest.model.task.Task;
 import com.lumem.hgest.model.user.StoredUser;
 import jakarta.persistence.*;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -13,11 +13,26 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 @Entity(name = "service")
+@Table(uniqueConstraints = @UniqueConstraint(name = "service_serial_unique", columnNames = {"bundle_id", "serial_number"}))
+@DynamicUpdate
 public class Service {
+
+    public static final int MAX_TASKS = 999;
+
     @Id
     @GeneratedValue
     private long id;
-    private long os;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "bundle_id", nullable = false)
+    private ServiceBundle bundle;
+
+    private int serialNumber;
+
+    @Column(nullable = false)
+    private String description;
+
+    private int lastTaskSerial;
 
     private LocalDate openDate;
     private LocalTime openTime;
@@ -26,26 +41,6 @@ public class Service {
     private LocalTime closeTime;
 
     private boolean closed;
-
-    @Embedded
-    @AttributeOverrides({
-            @AttributeOverride(name = "street", column = @Column(name = "address_street")),
-            @AttributeOverride(name = "number", column = @Column(name = "address_number")),
-            @AttributeOverride(name = "complement", column = @Column(name = "address_complement")),
-            @AttributeOverride(name = "neighborhood", column = @Column(name = "address_neighborhood")),
-            @AttributeOverride(name = "city", column = @Column(name = "address_city"))
-    })
-    private Address address;
-
-    private String clientName;
-
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "client_id")
-    private Client client;
-
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "client_address_id")
-    private ClientAddress clientAddress;
 
     @OneToMany(fetch = FetchType.LAZY,mappedBy = "service")
     private Set<Shift> shifts = new LinkedHashSet<>();
@@ -101,12 +96,33 @@ public class Service {
         this.id = id;
     }
 
-    public long getOs() {
-        return os;
+    public ServiceBundle getBundle() {
+        return bundle;
     }
 
-    public void setOs(long os) {
-        this.os = os;
+    public void placeIn(ServiceBundle bundle) {
+        this.bundle = bundle;
+        this.serialNumber = bundle.takeNextServiceSerial();
+    }
+
+    public int getSerialNumber() {
+        return serialNumber;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
+    public Integer getNextTaskSerial() {
+        return lastTaskSerial < MAX_TASKS ? lastTaskSerial + 1 : null;
+    }
+
+    public int takeNextTaskSerial() {
+        return ++lastTaskSerial;
     }
 
     public Set<Shift> getShifts() {
@@ -123,28 +139,6 @@ public class Service {
 
     public void setClosed(boolean closed) {
         this.closed = closed;
-    }
-
-    public Address getAddress() {
-        if (client == null) return address;
-        return clientAddress == null ? null : clientAddress.getAddress();
-    }
-
-    public String getClientName() {
-        return client == null ? clientName : client.getName();
-    }
-
-    public Client getClient() {
-        return client;
-    }
-
-    public ClientAddress getClientAddress() {
-        return clientAddress;
-    }
-
-    public void setClient(Client client, ClientAddress clientAddress) {
-        this.client = client;
-        this.clientAddress = clientAddress;
     }
 
     public Set<StoredUser> getAssignees() {

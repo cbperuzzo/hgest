@@ -2,7 +2,6 @@ package com.lumem.hgest.repository.spec;
 
 import com.lumem.hgest.model.shift.Shift;
 import com.lumem.hgest.model.shift.ShiftFilter;
-import jakarta.persistence.criteria.JoinType;
 import org.springframework.data.jpa.domain.Specification;
 
 import java.time.LocalDate;
@@ -17,7 +16,8 @@ public final class ShiftSpecifications {
                 user(filter.userId()),
                 userName(filter.userName()),
                 service(filter.serviceId()),
-                os(filter.os()),
+                bundle(filter.bundleId()),
+                bundleSerial(filter.bundleSerial()),
                 clientName(filter.clientName()),
                 closed(filter.closed()),
                 from(filter.start(), filter.startTime()),
@@ -53,14 +53,20 @@ public final class ShiftSpecifications {
         return (root, query, cb) -> serviceId == null ? null : cb.equal(root.get("service").get("id"), serviceId);
     }
 
-    private static Specification<Shift> os(Long os) {
-        return (root, query, cb) -> os == null ? null : cb.equal(root.get("service").get("os"), os);
+    private static Specification<Shift> bundle(Long bundleId) {
+        return (root, query, cb) -> bundleId == null ? null : cb.equal(root.get("service").get("bundle").get("id"), bundleId);
+    }
+
+    private static Specification<Shift> bundleSerial(Integer serialNumber) {
+        return (root, query, cb) -> serialNumber == null
+                ? null
+                : cb.equal(root.get("service").get("bundle").get("serialNumber"), serialNumber);
     }
 
     private static Specification<Shift> clientName(String name) {
         return (root, query, cb) -> name == null || name.isBlank()
                 ? null
-                : cb.like(cb.lower(ServiceSpecifications.clientName(root.join("service", JoinType.LEFT), cb)),
+                : cb.like(cb.lower(root.get("service").get("bundle").get("client").get("name")),
                         LikePattern.contains(name.trim()), LikePattern.ESCAPE);
     }
 

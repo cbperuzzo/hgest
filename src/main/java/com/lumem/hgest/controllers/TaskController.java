@@ -45,7 +45,7 @@ public class TaskController {
     @PostMapping("/create")
     public TaskDTO create(@Valid @RequestBody CreateTaskRequest request){
 
-        Service service = serviceRepository.findById(request.serviceId())
+        Service service = serviceRepository.findForUpdate(request.serviceId())
                 .orElseThrow(() -> new ApiException(ErrorCode.SERVICE_NOT_FOUND));
 
         if (service.isClosed())
@@ -57,8 +57,11 @@ public class TaskController {
         if (request.userIds() == null || request.userIds().isEmpty())
             throw new ApiException(ErrorCode.NO_USERS);
 
+        if (service.getNextTaskSerial() == null)
+            throw new ApiException(ErrorCode.SERIAL_LIMIT_REACHED);
+
         Task task = new Task();
-        task.setService(service);
+        task.placeIn(service);
         task.setDescription(request.description().trim());
         applyPeriod(task, request.expectedStart(), request.expectedEnd());
         applyAssignees(task, request.userIds());

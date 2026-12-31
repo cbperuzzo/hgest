@@ -4,15 +4,19 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped;
 
 public record ShiftDescription(
         @JsonUnwrapped ShiftDTO shift,
-        long serviceOs,
+        int bundleSerial,
+        int serviceSerial,
+        String serviceDescription,
         String serviceClientName,
         String userName
 ) {
     public ShiftDescription(Shift shift){
         this(
                 new ShiftDTO(shift),
-                shift.getService().getOs(),
-                shift.getService().getClientName(),
+                shift.getService().getBundle().getSerialNumber(),
+                shift.getService().getSerialNumber(),
+                shift.getService().getDescription(),
+                shift.getService().getBundle().getClient().getName(),
                 shift.getStoredUser().getUserName()
         );
     }
