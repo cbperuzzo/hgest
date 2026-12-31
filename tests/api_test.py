@@ -662,9 +662,9 @@ def _(api, ctx):
     return "by client, serial number and status"
 
 
-def new_service(api, ctx, description="test service", bundle_id=None):
+def new_service(api, ctx, description="test service", bundle_id=None, serial=None):
     return api.call("POST", "/api/service/open",
-                    {"bundleId": bundle_id or ctx["bundle_id"], "description": description},
+                    {"bundleId": bundle_id or ctx["bundle_id"], "serialNumber": serial, "description": description},
                     token=ctx["admin_access"])
 
 
@@ -757,6 +757,74 @@ def _(api, ctx):
     finally:
         delete_all(api, ctx, bundle, services)
     return "20 at once for services and tasks, previews match"
+
+
+@step("a service number can be typed")
+def _(api, ctx):
+    need(ctx, "admin_access", "client_id")
+    bundle, other = temporary_bundle(api, ctx, 5), temporary_bundle(api, ctx, 6)
+    services, others = [], []
+
+    def create(serial, bundle_id=bundle, created=services):
+        status, body = new_service(api, ctx, "typed", bundle_id, serial)
+        expect(status, 200, body)
+        created.append(body["id"])
+        return body
+
+    def update(service, **fields):
+        return api.call("POST", "/api/service/update/%s" % service, dict({"description": "typed"}, **fields),
+                        token=ctx["admin_access"])
+
+    def upcoming(wanted):
+        status, body = api.call("GET", "/api/service-bundle/%s" % bundle, token=ctx["admin_access"])
+        expect(status, 200, body)
+        if body["nextServiceSerial"] != wanted:
+            raise AssertionError("expected %s as the next number, got %s" % (wanted, body["nextServiceSerial"]))
+
+    try:
+        if create(7)["serialNumber"] != 7:
+            raise AssertionError("the typed number was not kept")
+        upcoming(8)
+        create(3)
+        upcoming(8)
+        for serial in (0, -1, 1000):
+            expect_error(*new_service(api, ctx, "x", bundle, serial), 400, "INVALID_SERVICE_SERIAL")
+        expect_error(*new_service(api, ctx, "x", bundle, 7), 409, "SERVICE_SERIAL_TAKEN")
+        create(7, other, others)
+
+        for serial, wanted in ((7, services[:1]), (4, [])):
+            status, body = api.call("GET", "/api/service?all=true&bundleId=%s&serialNumber=%s" % (bundle, serial),
+                                    token=ctx["admin_access"])
+            expect(status, 200, body)
+            if [row["id"] for row in items(body)] != wanted:
+                raise AssertionError("wrong answer for number %s: %r" % (serial, body))
+
+        expect_error(*update(services[1], serialNumber=7), 409, "SERVICE_SERIAL_TAKEN")
+        expect_error(*update(services[1], serialNumber=1000), 400, "INVALID_SERVICE_SERIAL")
+        expect(update(services[1], serialNumber=3)[0], 200)
+        status, body = update(services[1])
+        if status != 200 or body["serialNumber"] != 3:
+            raise AssertionError("the number should be kept: %r" % (body,))
+        status, body = update(services[1], serialNumber=900)
+        expect(status, 200, body)
+        upcoming(901)
+        expect(update(services[1], serialNumber=9)[0], 200)
+        upcoming(10)
+
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            answers = list(pool.map(lambda n: new_service(api, ctx, "typed", bundle, 50), range(10)))
+        services += [body["id"] for status, body in answers if status == 200]
+        if sorted(status for status, _ in answers) != [200] + [409] * 9:
+            raise AssertionError("the same number at once: %r" % [status for status, _ in answers])
+
+        create(999)
+        upcoming(None)
+        expect_error(*new_service(api, ctx, "x", bundle), 409, "SERIAL_LIMIT_REACHED")
+        create(1)
+    finally:
+        delete_all(api, ctx, bundle, services)
+        delete_all(api, ctx, other, others)
+    return "typed, edited, and refused when repeated"
 
 
 @step("closing and reopening a bundle")

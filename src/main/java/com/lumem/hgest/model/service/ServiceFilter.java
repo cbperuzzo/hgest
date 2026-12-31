@@ -6,6 +6,7 @@ public record ServiceFilter(
         String q,
         Long bundleId,
         Integer bundleSerial,
+        Integer serialNumber,
         Boolean closed,
         LocalDate startDate,
         LocalDate endDate,

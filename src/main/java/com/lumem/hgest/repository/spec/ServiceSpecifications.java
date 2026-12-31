@@ -21,6 +21,7 @@ public final class ServiceSpecifications {
                 text(filter.q()),
                 bundle(filter.bundleId()),
                 bundleSerial(filter.bundleSerial()),
+                serialNumber(filter.serialNumber()),
                 closed(filter.closed()),
                 from("openDate", filter.startDate()),
                 to("openDate", filter.endDate())
@@ -72,6 +73,10 @@ public final class ServiceSpecifications {
 
     private static Specification<Service> bundleSerial(Integer serialNumber) {
         return (root, query, cb) -> serialNumber == null ? null : cb.equal(root.get("bundle").get("serialNumber"), serialNumber);
+    }
+
+    private static Specification<Service> serialNumber(Integer serialNumber) {
+        return (root, query, cb) -> serialNumber == null ? null : cb.equal(root.get("serialNumber"), serialNumber);
     }
 
     private static Specification<Service> closed(Boolean closed) {

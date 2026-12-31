@@ -28,4 +28,9 @@ public interface ServiceRepository extends JpaRepository<Service,Long>, JpaSpeci
     List<Service> findByBundleIdAndClosedFalseOrderBySerialNumber(long bundleId);
 
     boolean existsByBundleId(long bundleId);
+
+    boolean existsByBundleIdAndSerialNumberAndIdNot(long bundleId, int serialNumber, long id);
+
+    @Query("select max(s.serialNumber) from service s where s.bundle.id = :bundleId")
+    int findLastSerial(@Param("bundleId") long bundleId);
 }

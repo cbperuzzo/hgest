@@ -118,8 +118,12 @@ public class ServiceBundle {
         return lastServiceSerial < MAX_SERVICES ? lastServiceSerial + 1 : null;
     }
 
-    public int takeNextServiceSerial() {
-        return ++lastServiceSerial;
+    public int getLastServiceSerial() {
+        return lastServiceSerial;
+    }
+
+    public void setLastServiceSerial(int lastServiceSerial) {
+        this.lastServiceSerial = lastServiceSerial;
     }
 
     public Set<Service> getServices() {

@@ -100,9 +100,14 @@ public class Service {
         return bundle;
     }
 
-    public void placeIn(ServiceBundle bundle) {
+    public void placeIn(ServiceBundle bundle, int serialNumber) {
         this.bundle = bundle;
-        this.serialNumber = bundle.takeNextServiceSerial();
+        setSerialNumber(serialNumber);
+    }
+
+    public void setSerialNumber(int serialNumber) {
+        this.serialNumber = serialNumber;
+        bundle.setLastServiceSerial(Math.max(bundle.getLastServiceSerial(), serialNumber));
     }
 
     public int getSerialNumber() {

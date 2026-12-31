@@ -22,12 +22,12 @@ details (for example which ids were not found). The status follows the kind of e
 
 | Status | Meaning | Codes |
 | --- | --- | --- |
-| 400 | the request is wrong | `NO_TASKS`, `TASK_DESCRIPTION_EMPTY`, `SERVICE_DESCRIPTION_EMPTY`, `INVALID_BUNDLE_SERIAL`, `NO_USERS`, `INVALID_ID`, `USER_NAME_HAS_AT`, `REQUIRED_FIELDS`, `ROLE_NOT_FOUND`, `INVALID_EXPECTED_PERIOD`, `INVALID_DOCUMENT`, `ADDRESS_EMPTY`, `NOTE_TOO_LONG`, `WRONG_PASSWORD`, `PHOTO_EMPTY`, `PHOTO_TOO_LARGE`, `PHOTO_TYPE_UNSUPPORTED`, `VALIDATION_FAILED`, `MALFORMED_BODY`, `BAD_PARAMETER` |
+| 400 | the request is wrong | `NO_TASKS`, `TASK_DESCRIPTION_EMPTY`, `SERVICE_DESCRIPTION_EMPTY`, `INVALID_BUNDLE_SERIAL`, `INVALID_SERVICE_SERIAL`, `NO_USERS`, `INVALID_ID`, `USER_NAME_HAS_AT`, `REQUIRED_FIELDS`, `ROLE_NOT_FOUND`, `INVALID_EXPECTED_PERIOD`, `INVALID_DOCUMENT`, `ADDRESS_EMPTY`, `NOTE_TOO_LONG`, `WRONG_PASSWORD`, `PHOTO_EMPTY`, `PHOTO_TOO_LARGE`, `PHOTO_TYPE_UNSUPPORTED`, `VALIDATION_FAILED`, `MALFORMED_BODY`, `BAD_PARAMETER` |
 | 401 | not logged in | `BAD_CREDENTIALS`, `INVALID_REFRESH_TOKEN`, `UNAUTHORIZED` |
 | 403 | logged in, not allowed | `NOT_ASSIGNED`, `TASK_NOT_ASSIGNED`, `SHIFT_NOT_OWNED`, `NO_AUTHORITY`, `ROLE_NOT_ALLOWED`, `FORBIDDEN` |
 | 404 | does not exist (or the caller may not see it) | `SERVICE_NOT_FOUND`, `BUNDLE_NOT_FOUND`, `SHIFT_NOT_FOUND`, `TASK_NOT_FOUND`, `USER_NOT_FOUND`, `REQUEST_NOT_FOUND`, `CLIENT_NOT_FOUND`, `ADDRESS_NOT_FOUND`, `PHOTO_NOT_FOUND` |
 | 405 | wrong HTTP method | `METHOD_NOT_ALLOWED` |
-| 409 | the current state doesn't allow it | `SHIFT_ALREADY_OPEN`, `SERVICE_CLOSED`, `SERVICE_NOT_CLOSED`, `BUNDLE_CLOSED`, `BUNDLE_NOT_CLOSED`, `BUNDLE_HAS_OPEN_SERVICES`, `BUNDLE_IN_USE`, `BUNDLE_SERIAL_TAKEN`, `SERIAL_LIMIT_REACHED`, `SHIFT_CLOSED`, `ALREADY_REVIEWED`, `NO_OPEN_SHIFT`, `OPEN_SHIFT_ON_OTHER_SERVICE`, `PHOTO_LIMIT_REACHED`, `USER_INACTIVE`, `USER_HAS_OPEN_SHIFT`, `USER_NAME_TAKEN`, `EMAIL_TAKEN`, `DOCUMENT_TAKEN`, `CLIENT_IN_USE`, `ADDRESS_IN_USE`, `CONFLICT` |
+| 409 | the current state doesn't allow it | `SHIFT_ALREADY_OPEN`, `SERVICE_CLOSED`, `SERVICE_NOT_CLOSED`, `BUNDLE_CLOSED`, `BUNDLE_NOT_CLOSED`, `BUNDLE_HAS_OPEN_SERVICES`, `BUNDLE_IN_USE`, `BUNDLE_SERIAL_TAKEN`, `SERVICE_SERIAL_TAKEN`, `SERIAL_LIMIT_REACHED`, `SHIFT_CLOSED`, `ALREADY_REVIEWED`, `NO_OPEN_SHIFT`, `OPEN_SHIFT_ON_OTHER_SERVICE`, `PHOTO_LIMIT_REACHED`, `USER_INACTIVE`, `USER_HAS_OPEN_SHIFT`, `USER_NAME_TAKEN`, `EMAIL_TAKEN`, `DOCUMENT_TAKEN`, `CLIENT_IN_USE`, `ADDRESS_IN_USE`, `CONFLICT` |
 | 502 / 503 | photo storage failed / is not configured | `PHOTO_STORE_FAILED`, `PHOTO_STORAGE_UNAVAILABLE` |
 
 `GET /api/shift/self/open` answers 404 with no body when there is no open shift: that is a normal answer, not an error.
@@ -49,17 +49,17 @@ Clients are records without a login, managed by SUPERVISOR+. Each has a name, op
 ## Service bundles, services and serial numbers
 
 A service bundle groups the services done for one client at one place. It holds the client, the optional address and
-a serial number typed by the user. Services and tasks get theirs automatically:
+a serial number typed by the user. A service's number can be typed too; tasks get theirs automatically:
 
 | | Serial number | Unique in |
 | --- | --- | --- |
 | Service bundle | typed, 1 to 99999 | the whole database |
-| Service | 1 to 999, in order of creation | its bundle |
+| Service | 1 to 999, typed or the next one | its bundle |
 | Task | 1 to 999, in order of creation | its service |
 
-The API answers plain numbers; padding (`12345-001-001`) is up to the clients. The number of a deleted service or task
-is not given again. `nextServiceSerial` (bundle) and `nextTaskSerial` (service) preview the next one, null when all 999
-were used: the number in the creation's answer is the one that counts.
+The API answers plain numbers; padding (`12345-001-001`) is up to the clients. The number of a deleted task is not given
+again; a deleted service's isn't suggested again, but can be typed. `nextServiceSerial` (bundle) and `nextTaskSerial` (service) preview the next one, null after
+999: the number in the creation's answer is the one that counts.
 
 | Endpoint (SUPERVISOR+) | Body |
 | --- | --- |
@@ -68,13 +68,16 @@ were used: the number in the creation's answer is the one that counts.
 | `POST /api/service-bundle/close/{id}` | refused with `BUNDLE_HAS_OPEN_SERVICES` while a service is open |
 | `POST /api/service-bundle/reopen/{id}` | |
 | `DELETE /api/service-bundle/{id}` | refused with `BUNDLE_IN_USE` while it has services |
-| `POST /api/service/open` | `{ bundleId, description }`; a service never changes bundle |
-| `POST /api/service/update/{id}` | `{ description }` |
+| `POST /api/service/open` | `{ bundleId, serialNumber, description }`; without `serialNumber` it gets the next one; a service never changes bundle |
+| `POST /api/service/update/{id}` | `{ serialNumber, description }`; without `serialNumber` it keeps its own |
 
 `client` is saved in the same transaction:
 
 - `id` for a registered client, or `create` to register one;
 - `addressId` for one of its addresses, or `createAddress` to register one. With neither, the bundle has no address.
+
+A repeated service number is refused with `SERVICE_SERIAL_TAKEN`. To check one beforehand:
+`GET /api/service?all=true&bundleId=1&serialNumber=7`.
 
 A closed bundle takes no new service and doesn't let one be reopened (`BUNDLE_CLOSED`).
 
@@ -141,7 +144,7 @@ Each resource has one list endpoint. Filters are optional query parameters and a
 | Endpoint | Who | Filters |
 | --- | --- | --- |
 | `GET /api/service-bundle` | SUPERVISOR+ | `q` (client or serial number), `serialNumber`, `closed` |
-| `GET /api/service` | SUPERVISOR+ | `q` (client, description, or a code like `12345` or `12345-001`), `bundleId`, `bundleSerial`, `closed`, `startDate`, `endDate`, `all` |
+| `GET /api/service` | SUPERVISOR+ | `q` (client, description, or a code like `12345` or `12345-001`), `bundleId`, `bundleSerial`, `serialNumber`, `closed`, `startDate`, `endDate`, `all` |
 | `GET /api/service/self` | any user, only services assigned to them | the same, without `all` |
 | `GET /api/shift` | SUPERVISOR+ | `userId`, `userName` and `clientName` (part of the name), `serviceId`, `bundleId`, `bundleSerial`, `closed`, `start`, `startTime`, `end`, `endTime`, `all` |
 | `GET /api/shift/self` | any user, only their own shifts | the same, without `all` |

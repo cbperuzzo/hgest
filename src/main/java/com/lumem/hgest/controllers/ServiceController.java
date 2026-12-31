@@ -68,11 +68,15 @@ public class ServiceController {
         String description = description(request.description());
         ServiceBundle bundle = openBundle(request.bundleId());
 
-        if (bundle.getNextServiceSerial() == null)
+        Integer serialNumber = request.serialNumber() != null ? request.serialNumber() : bundle.getNextServiceSerial();
+
+        if (serialNumber == null)
             throw new ApiException(ErrorCode.SERIAL_LIMIT_REACHED);
 
+        checkSerialNumber(bundle, serialNumber, 0);
+
         Service service = new Service();
-        service.placeIn(bundle);
+        service.placeIn(bundle, serialNumber);
         service.setDescription(description);
         service.setOpenDate(LocalDate.now());
         service.setOpenTime(LocalTime.now());
@@ -124,6 +128,9 @@ public class ServiceController {
         Service service = find(id);
 
         service.setDescription(description(request.description()));
+
+        if (request.serialNumber() != null && request.serialNumber() != service.getSerialNumber())
+            changeSerialNumber(service, request.serialNumber());
 
         return new ServiceDTO(serviceRepository.save(service));
     }
@@ -220,10 +227,37 @@ public class ServiceController {
         return ResponseEntity.ok().build();
     }
 
+    private void checkSerialNumber(ServiceBundle bundle, int serialNumber, long serviceId){
+
+        if (serialNumber < 1 || serialNumber > ServiceBundle.MAX_SERVICES)
+            throw new ApiException(ErrorCode.INVALID_SERVICE_SERIAL);
+
+        if (serviceRepository.existsByBundleIdAndSerialNumberAndIdNot(bundle.getId(), serialNumber, serviceId))
+            throw new ApiException(ErrorCode.SERVICE_SERIAL_TAKEN);
+    }
+
+    private void changeSerialNumber(Service service, int serialNumber){
+
+        ServiceBundle bundle = lockBundle(service.getBundle().getId());
+        checkSerialNumber(bundle, serialNumber, service.getId());
+
+        boolean wasLast = service.getSerialNumber() == bundle.getLastServiceSerial();
+        service.setSerialNumber(serialNumber);
+
+        if (wasLast) {
+            serviceRepository.flush();
+            bundle.setLastServiceSerial(serviceRepository.findLastSerial(bundle.getId()));
+        }
+    }
+
+    private ServiceBundle lockBundle(long id){
+        return bundleRepository.findForUpdate(id)
+                .orElseThrow(() -> new ApiException(ErrorCode.BUNDLE_NOT_FOUND));
+    }
+
     private ServiceBundle openBundle(long id){
 
-        ServiceBundle bundle = bundleRepository.findForUpdate(id)
-                .orElseThrow(() -> new ApiException(ErrorCode.BUNDLE_NOT_FOUND));
+        ServiceBundle bundle = lockBundle(id);
 
         if (bundle.isClosed())
             throw new ApiException(ErrorCode.BUNDLE_CLOSED);
@@ -269,10 +303,10 @@ public class ServiceController {
         return text.trim();
     }
 
-    public record OpenServiceRequest(@NotNull Long bundleId, @Size(max = 255) String description) {}
+    public record OpenServiceRequest(@NotNull Long bundleId, @Nullable Integer serialNumber, @Size(max = 255) String description) {}
 
     public record AssignUsersRequest(@NotNull List<Long> userIds) {}
 
-    public record UpdateServiceRequest(@Size(max = 255) String description) {}
+    public record UpdateServiceRequest(@Nullable Integer serialNumber, @Size(max = 255) String description) {}
 
 }
